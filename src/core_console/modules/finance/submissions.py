@@ -15,7 +15,10 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import Headers
 
-from core_console.modules.finance.advance_correction_schemas import AdvanceCorrectionCommandV1
+from core_console.modules.finance.advance_correction_schemas import (
+    AdvanceAttributionCorrectionCommandV2,
+    AdvanceCorrectionCommandV1,
+)
 from core_console.modules.finance.advance_corrections import execute_create_advance_correction
 from core_console.modules.finance.advance_schemas import AdvanceCommandV1, AdvanceCommandV2
 from core_console.modules.finance.advances import execute_create_advance
@@ -42,6 +45,7 @@ from core_console.modules.finance.service import (
     execute_create_internal_transfer_transaction,
 )
 from core_console.modules.finance.settlement_correction_schemas import (
+    SettlementAttributionCorrectionCommandV3,
     SettlementCorrectionCommandV1,
     SettlementCorrectionCommandV2,
 )
@@ -299,11 +303,13 @@ async def _submit_create(
             and operation
             in (
                 "createFinanceAdvance",
+                "createFinanceAdvanceCorrection",
                 "createFinanceSettlement",
                 "createFinanceSettlementCorrection",
             )
         )
         or (version in ("3", "4", "5", "6", "7", "8") and operation == "createFinanceSettlement")
+        or (version == "3" and operation == "createFinanceSettlementCorrection")
     ):
         raise submission_problem(
             422, "finance_command_version_unsupported", "Command version is not supported."
@@ -328,10 +334,14 @@ async def _submit_create(
             | type[SettlementCommandV2]
             | type[SettlementCommandV3],
         ] = {
-            "createFinanceAdvanceCorrection": AdvanceCorrectionCommandV1,
+            "createFinanceAdvanceCorrection": AdvanceCorrectionCommandV1
+            if version == "1"
+            else AdvanceAttributionCorrectionCommandV2,
             "createFinanceSettlementCorrection": SettlementCorrectionCommandV1
             if version == "1"
-            else SettlementCorrectionCommandV2,
+            else SettlementCorrectionCommandV2
+            if version == "2"
+            else SettlementAttributionCorrectionCommandV3,
             "createFinanceLedger": LedgerCommandV1,
             "createFinanceAccount": AccountCommandV1,
             "createFinanceCategory": CategoryCommandV1,
@@ -685,6 +695,8 @@ async def _submit_create(
                     "finance_settlement_correction_ineligible",
                     "finance_category_not_found",
                     "finance_category_archived",
+                    "finance_participant_not_found",
+                    "finance_participant_archived",
                 }
             )
             or (

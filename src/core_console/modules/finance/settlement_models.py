@@ -54,6 +54,11 @@ class FinanceSettlement(Base):
             ["finance_participants.id", "finance_participants.ledger_id"],
         ),
         ForeignKeyConstraint(
+            ["original_participant_id", "ledger_id"],
+            ["finance_participants.id", "finance_participants.ledger_id"],
+            name="fk_finance_settlement_original_participant",
+        ),
+        ForeignKeyConstraint(
             ["receiving_account_id", "ledger_id"],
             ["finance_accounts.id", "finance_accounts.ledger_id"],
         ),
@@ -90,6 +95,7 @@ class FinanceSettlement(Base):
     id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True), primary_key=True, default=uuid4)
     ledger_id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True))
     participant_id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True))
+    original_participant_id: Mapped[UUID | None] = mapped_column(PostgreSQLUUID(as_uuid=True))
     action_kind: Mapped[str] = mapped_column(Text, server_default="standard")
     receiving_account_id: Mapped[UUID | None] = mapped_column(PostgreSQLUUID(as_uuid=True))
     paying_account_id: Mapped[UUID | None] = mapped_column(PostgreSQLUUID(as_uuid=True))

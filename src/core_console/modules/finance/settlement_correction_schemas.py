@@ -86,6 +86,27 @@ class SettlementCorrectionCommandV2(SettlementCorrectionCommandV1, SettlementCor
     pass
 
 
+class SettlementAttributionCorrectionDraft(SettlementCorrectionDraftV1):
+    corrected_participant_id: UUID = Field(alias="correctedParticipantId")
+
+    @model_validator(mode="after")
+    def valid_receipt(self) -> Self:
+        if Decimal(self.amount.amount) < 0 or self.category_id is not None:
+            raise ValueError("An attribution Correction preserves actual cash and accepted Income.")
+        if self.excess_disposition not in ("none", "retainCredit"):
+            raise ValueError("Released cash must remain as Credit.")
+        return self
+
+    def canonical(self) -> dict[str, object]:
+        return {**super().canonical(), "correctedParticipantId": str(self.corrected_participant_id)}
+
+
+class SettlementAttributionCorrectionCommandV3(
+    SettlementAttributionCorrectionDraft, SettlementCorrectionCommandV1
+):
+    pass
+
+
 class CorrectionCashAllocation(_Projection):
     position: int
     obligation_id: UUID = Field(alias="obligationId")
@@ -139,6 +160,15 @@ class SettlementCorrectionPreview(_Projection):
     preview_token: str = Field(alias="previewToken")
     settlement_id: UUID = Field(alias="settlementId")
     participant_id: UUID = Field(alias="participantId")
+    corrected_participant_id: UUID | None = Field(
+        default=None, alias="correctedParticipantId", exclude_if=lambda value: value is None
+    )
+    original_scope_participant_id: UUID | None = Field(
+        default=None, alias="originalScopeParticipantId", exclude_if=lambda value: value is None
+    )
+    participant_positions: list[CorrectionParticipantPosition] = Field(
+        default_factory=list, alias="participantPositions", exclude_if=lambda value: not value
+    )
     receiving_account_id: UUID | None = Field(alias="receivingAccountId")
     transaction_date: date = Field(alias="transactionDate")
     original_confirmed_at: datetime = Field(alias="originalConfirmedAt")

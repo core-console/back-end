@@ -440,6 +440,8 @@ async def inspect_advance(
         "confirmedAt": advance.confirmed_at,
         "amount": _money(total, obligation.currency),
         "ownerShare": _money(advance.owner_share, obligation.currency),
+        # Totals retain entries for confirmed Allocations with zero effective value.
+        "hasConfirmedAllocations": bool(paid),
     }
     if advance.command_version == "1":
         return AdvanceResponse.model_validate(

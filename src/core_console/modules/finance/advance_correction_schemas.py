@@ -4,7 +4,7 @@ from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from core_console.modules.finance.advance_schemas import (
     AdvanceDraftV2,
@@ -41,6 +41,29 @@ class AdvanceCorrectionCommandV1(AdvanceCorrectionDraftV1):
         return {**super().canonical(), "previewToken": self.preview_token}
 
 
+class DebtorAttribution(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    original_participant_id: UUID = Field(alias="originalParticipantId")
+    corrected_participant_id: UUID = Field(alias="correctedParticipantId")
+
+
+class AdvanceAttributionCorrectionDraft(AdvanceCorrectionDraftV1):
+    debtor_attribution: DebtorAttribution = Field(alias="debtorAttribution")
+
+    def canonical(self) -> dict[str, object]:
+        return {
+            **super().canonical(),
+            "debtorAttribution": self.debtor_attribution.model_dump(mode="json", by_alias=True),
+        }
+
+
+class AdvanceAttributionCorrectionCommandV2(
+    AdvanceAttributionCorrectionDraft, AdvanceCorrectionCommandV1
+):
+    pass
+
+
 class CorrectionMovement(_Projection):
     account_id: UUID = Field(alias="accountId")
     amount: MoneyResponse
@@ -69,6 +92,9 @@ class CorrectionCashRelease(_Projection):
     confirmed_at: datetime = Field(alias="confirmedAt")
     transaction_date: date = Field(alias="transactionDate")
     receipt_amount: MoneyResponse = Field(alias="receiptAmount")
+    payer_participant_id: UUID | None = Field(
+        default=None, alias="payerParticipantId", exclude_if=lambda value: value is None
+    )
     obligation_id: UUID = Field(alias="obligationId")
     position: int
     cash_before: MoneyResponse = Field(alias="cashBefore")
@@ -154,6 +180,9 @@ class AdvanceCorrectionPreview(_Projection):
     advance_id: UUID = Field(alias="advanceId")
     reason: str
     funding_changed: bool = Field(alias="fundingChanged")
+    debtor_attribution: DebtorAttribution | None = Field(
+        default=None, alias="debtorAttribution", exclude_if=lambda value: value is None
+    )
     before: AdvanceResponse | SharedAdvanceResponse
     after: SharedAdvanceResponse
     financial_effects_before: list[CorrectionFinancialEffect] = Field(
@@ -173,6 +202,9 @@ class AdvanceCorrectionPreview(_Projection):
     )
     returned_credit_origins: list[CorrectionReturnedCreditOrigin] = Field(
         default_factory=list, alias="returnedCreditOrigins", exclude_if=lambda value: not value
+    )
+    applied_credit_origins: list[CorrectionReturnedCreditOrigin] = Field(
+        default_factory=list, alias="appliedCreditOrigins", exclude_if=lambda value: not value
     )
 
 

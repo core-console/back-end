@@ -158,6 +158,9 @@ class _AdvanceSource(_Projection):
     confirmed_at: datetime = Field(alias="confirmedAt")
     amount: MoneyResponse
     owner_share: MoneyResponse = Field(alias="ownerShare")
+    has_confirmed_allocations: bool = Field(
+        default=False, alias="hasConfirmedAllocations", exclude_if=lambda value: not value
+    )
 
 
 class AdvanceResponse(_AdvanceSource):

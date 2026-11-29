@@ -182,6 +182,9 @@ class ForgivenessResponse(_Projection, SelectedScope):
     id: UUID
     ledger_id: UUID = Field(alias="ledgerId")
     participant_id: UUID = Field(alias="participantId")
+    original_participant_id: UUID | None = Field(
+        default=None, alias="originalParticipantId", exclude_if=lambda value: value is None
+    )
     transaction_date: date = Field(alias="transactionDate")
     amount: MoneyResponse
     effective_forgiveness_amount: MoneyResponse | None = Field(
@@ -256,7 +259,13 @@ class CashAllocationResponse(_Projection):
     advance_id: UUID = Field(alias="advanceId")
     source_date: date = Field(alias="sourceDate")
     cash_paid: MoneyResponse = Field(alias="cashPaid")
+    original_cash_paid: MoneyResponse | None = Field(
+        default=None, alias="originalCashPaid", exclude_if=lambda value: value is None
+    )
     remaining_after: MoneyResponse = Field(alias="remainingAfter")
+    original_remaining_after: MoneyResponse | None = Field(
+        default=None, alias="originalRemainingAfter", exclude_if=lambda value: value is None
+    )
 
 
 class CombinedSettlementDraftV6(SettlementDraftV1, SelectedScope, ForgivenessReason):
@@ -320,6 +329,9 @@ class CombinedSettlementResponse(_Projection, SelectedScope):
     id: UUID
     ledger_id: UUID = Field(alias="ledgerId")
     participant_id: UUID = Field(alias="participantId")
+    original_participant_id: UUID | None = Field(
+        default=None, alias="originalParticipantId", exclude_if=lambda value: value is None
+    )
     receiving_account_id: UUID = Field(alias="receivingAccountId")
     transaction_date: date = Field(alias="transactionDate")
     amount: MoneyResponse
@@ -391,6 +403,9 @@ class SettlementResponse(_Projection):
     id: UUID
     ledger_id: UUID = Field(alias="ledgerId")
     participant_id: UUID = Field(alias="participantId")
+    original_participant_id: UUID | None = Field(
+        default=None, alias="originalParticipantId", exclude_if=lambda value: value is None
+    )
     receiving_account_id: UUID = Field(alias="receivingAccountId")
     transaction_date: date = Field(alias="transactionDate")
     amount: MoneyResponse

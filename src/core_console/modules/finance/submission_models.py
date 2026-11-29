@@ -459,6 +459,11 @@ COMMAND_CHECK = (
     "OR "
     "(command_version = '2' AND finance_settlement_correction_v2_command_valid(canonical_command))"
 )
+COMMAND_CHECK = (
+    f"({COMMAND_CHECK}) OR "
+    "(command_version = '2' AND finance_advance_attribution_command_valid(canonical_command)) OR "
+    "(command_version = '3' AND finance_settlement_attribution_command_valid(canonical_command))"
+)
 OUTCOME_CHECK = (
     "("
     + OUTCOME_CHECK.replace(

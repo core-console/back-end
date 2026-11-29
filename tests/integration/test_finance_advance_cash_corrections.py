@@ -65,6 +65,7 @@ async def test_unpaid_remainder_then_cash_release_preserves_receipt_and_financia
     assert current_receipt["allocations"][0] == {
         **receipt["allocations"][0],
         "cashPaid": money("70.00"),
+        "originalCashPaid": money("80.00"),
         "remainingAfter": money("0.00"),
     }
     assert after_first["allocations"][0] == {
