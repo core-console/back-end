@@ -6,7 +6,7 @@ from hashlib import sha256
 from typing import Literal, cast
 from uuid import UUID, uuid5
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_console.modules.finance.advance_correction_models import (
@@ -19,6 +19,7 @@ from core_console.modules.finance.advance_correction_schemas import (
     CorrectionParticipantPosition,
     ReceiptCreditApplication,
 )
+from core_console.modules.finance.advance_protection import require_unmanaged_accounts
 from core_console.modules.finance.advance_schemas import ObligationResponse
 from core_console.modules.finance.advances import (
     _money,
@@ -49,10 +50,14 @@ from core_console.modules.finance.settlement_correction_models import (
     FinanceSettlementCorrectionTransaction,
 )
 from core_console.modules.finance.settlement_correction_schemas import (
+    CorrectionAccountReference,
     CorrectionCashAllocation,
     ReceiptCorrectionFacts,
     ReceiptCreditCorrection,
     ReceiptFinancialEffect,
+    ReceivingAccountChange,
+    SettlementAccountCorrectionCommandV4,
+    SettlementAccountCorrectionDraft,
     SettlementAttributionCorrectionDraft,
     SettlementCorrectionCommandV1,
     SettlementCorrectionDraftV1,
@@ -66,6 +71,7 @@ from core_console.modules.finance.settlement_models import (
     FinanceSettlementAllocation,
     FinanceSettlementIncome,
 )
+from core_console.problems import ApplicationProblem
 
 
 def _add(left: Decimal, right: Decimal) -> Decimal:
@@ -154,17 +160,15 @@ async def _facts(session: AsyncSession, source: FinanceSettlement) -> ReceiptCor
     )
 
 
-async def _effects(
-    session: AsyncSession, source: FinanceSettlement
-) -> list[ReceiptFinancialEffect]:
+async def _effect_transaction_ids(session: AsyncSession, settlement_id: UUID) -> set[UUID]:
     ids = {
         a.transaction_id
-        for a in await _allocations(session, source.id)
+        for a in await _allocations(session, settlement_id)
         if a.transaction_id is not None
     }
     for row in (
-        await session.get(FinanceCreditOrigin, source.id, populate_existing=True),
-        await session.get(FinanceSettlementIncome, source.id, populate_existing=True),
+        await session.get(FinanceCreditOrigin, settlement_id, populate_existing=True),
+        await session.get(FinanceSettlementIncome, settlement_id, populate_existing=True),
     ):
         if row is not None:
             ids.add(row.transaction_id)
@@ -176,16 +180,38 @@ async def _effects(
                 FinanceSettlementCorrection.id
                 == FinanceSettlementCorrectionTransaction.correction_id,
             )
-            .where(FinanceSettlementCorrection.settlement_id == source.id)
+            .where(FinanceSettlementCorrection.settlement_id == settlement_id)
         )
     )
     ids.update(
         await session.scalars(
             select(FinanceAdvanceCorrectionTransaction.transaction_id).where(
-                FinanceAdvanceCorrectionTransaction.settlement_id == source.id
+                FinanceAdvanceCorrectionTransaction.settlement_id == settlement_id
             )
         )
     )
+    return ids
+
+
+async def _receipt_movement_accounts(
+    session: AsyncSession, settlement_id: UUID, receiving_account_id: UUID
+) -> set[UUID]:
+    ids = await _effect_transaction_ids(session, settlement_id)
+    rows = (
+        await session.execute(
+            select(FinanceAccountMovement.transaction_id, FinanceAccountMovement.account_id).where(
+                FinanceAccountMovement.transaction_id.in_(ids)
+            )
+        )
+    ).all()
+    receipt_ids = {tx_id for tx_id, account_id in rows if account_id == receiving_account_id}
+    return {account_id for tx_id, account_id in rows if tx_id in receipt_ids}
+
+
+async def _effects(
+    session: AsyncSession, source: FinanceSettlement
+) -> list[ReceiptFinancialEffect]:
+    ids = await _effect_transaction_ids(session, source.id)
     result = []
     for id in sorted(ids):
         tx = await session.get(FinanceTransaction, id, populate_existing=True)
@@ -394,11 +420,14 @@ async def preview_settlement_correction(
     *,
     owner_id: UUID,
     ledger_id: UUID,
-    draft: SettlementCorrectionDraftV1,
+    draft: SettlementCorrectionDraftV1 | SettlementAccountCorrectionDraft,
     lock: bool = False,
 ) -> SettlementCorrectionPreview:
     await require_advance_ledger(session, owner_id, ledger_id)
     source = await _source(session, ledger_id, draft.settlement_id)
+    if isinstance(draft, SettlementAccountCorrectionDraft):
+        return await _preview_receiving_account(session, source, owner_id, draft, lock=lock)
+    receiving_account_id = source.receiving_account_id
     attributed_to = (
         draft.corrected_participant_id
         if isinstance(draft, SettlementAttributionCorrectionDraft)
@@ -487,8 +516,10 @@ async def preview_settlement_correction(
         )
         source = await _source(session, ledger_id, draft.settlement_id)
         origin = await session.get(FinanceCreditOrigin, source.id, populate_existing=True)
-        if source.participant_id != source_participant_id or (
-            origin and origin.liability_account_id not in account_ids
+        if (
+            source.participant_id != source_participant_id
+            or source.receiving_account_id != receiving_account_id
+            or (origin and origin.liability_account_id not in account_ids)
         ):
             raise _problem(
                 409,
@@ -1149,39 +1180,292 @@ async def preview_settlement_correction(
     return plan
 
 
+async def _preview_receiving_account(
+    session: AsyncSession,
+    source: FinanceSettlement,
+    owner_id: UUID,
+    draft: SettlementAccountCorrectionDraft,
+    *,
+    lock: bool,
+) -> SettlementCorrectionPreview:
+    ledger_id = source.ledger_id
+    old_id = source.receiving_account_id
+    new_id = draft.corrected_receiving_account_id
+    if old_id is None:
+        raise _problem(409, "finance_settlement_correction_ineligible", "There is no cash receipt.")
+    if old_id == new_id:
+        if lock:
+            raise _stale_receipt()
+        raise _problem(422, "validation_error", "Select a different receiving Account.")
+    participant_id = source.participant_id
+    participant_ids = {participant_id}
+    if source.original_participant_id:
+        participant_ids.add(source.original_participant_id)
+    if lock:
+        movement_accounts = await _receipt_movement_accounts(session, source.id, old_id)
+        # Repayment takes Account locks before the Participant and can share a receipt counterpart.
+        for id in sorted({old_id, new_id} | movement_accounts):
+            await get_finance_account_for_update(session, ledger_id=ledger_id, account_id=id)
+        await session.scalars(
+            select(FinanceParticipant.id)
+            .where(
+                FinanceParticipant.ledger_id == ledger_id,
+                FinanceParticipant.id.in_(participant_ids),
+            )
+            .order_by(FinanceParticipant.id)
+            .with_for_update()
+        )
+        await session.scalar(
+            select(FinanceSettlement.id).where(FinanceSettlement.id == source.id).with_for_update()
+        )
+        source = await _source(session, ledger_id, draft.settlement_id)
+        if (source.receiving_account_id, source.participant_id) != (old_id, participant_id):
+            raise _stale_receipt()
+        if await _receipt_movement_accounts(session, source.id, old_id) != movement_accounts:
+            raise _stale_receipt()
+    old = await get_finance_account_balance(session, ledger_id=ledger_id, account_id=old_id)
+    new = await get_finance_account_balance(session, ledger_id=ledger_id, account_id=new_id)
+    assert old is not None
+    if new is None:
+        raise _problem(404, "finance_account_not_found", "Receiving Account was not found.")
+    await require_unmanaged_accounts(session, [new_id])
+    if new.account.status != "active":
+        if lock:
+            raise _stale_receipt()
+        raise _problem(409, "finance_account_archived", "Receiving Account is archived.")
+    currency = source.currency
+    if (
+        new.account.currency != currency
+        or new.account.tracking_start_date > source.transaction_date
+    ):
+        if lock:
+            raise _stale_receipt()
+        raise _problem(
+            422, "validation_error", "Receiving Account must match receipt currency and date."
+        )
+    facts = await _facts(session, source)
+    amount = Decimal(facts.amount.amount)
+    if amount <= 0:
+        raise _problem(409, "finance_settlement_correction_ineligible", "There is no cash receipt.")
+
+    # The receipt can be represented by several signed movements after earlier Corrections.
+    # Keep each existing Transaction and change only its receipt-side movement.
+    effects = await _effects(session, source)
+    restated = []
+    receipt_delta = Decimal(0)
+    for effect in effects:
+        movements = []
+        for movement in effect.movements:
+            if movement.account_id == old_id:
+                delta = Decimal(movement.amount.amount)
+                receipt_delta = _add(receipt_delta, delta)
+                movement = movement.model_copy(
+                    update={
+                        "account_id": new_id,
+                        "amount": _money(
+                            delta
+                            if old.account.nature == new.account.nature
+                            else delta.copy_negate(),
+                            currency,
+                        ),
+                    }
+                )
+            movements.append(movement)
+        restated.append(
+            effect.model_copy(
+                update={
+                    "movements": sorted(movements, key=lambda movement: movement.account_id),
+                }
+            )
+        )
+    old_delta = amount if old.account.nature == "asset" else amount.copy_negate()
+    new_delta = amount if new.account.nature == "asset" else amount.copy_negate()
+    if receipt_delta != old_delta:
+        raise _problem(
+            409,
+            "finance_settlement_correction_ineligible",
+            "The linked cash receipt does not reconcile.",
+        )
+
+    credits = await _credit_origins(session, ledger_id, participant_id)
+    origin = next((item for item in credits if item.settlement_id == source.id), None)
+    applications = (
+        (await credit_applications_by_origin(session, {source.id})).get(source.id, [])
+        if origin
+        else []
+    )
+    applications = [
+        (allocation, settlement)
+        for allocation, settlement in applications
+        if allocation.applied > 0
+    ]
+    affected = {item.obligation_id for item in facts.allocations}
+    affected.update(allocation.obligation_id for allocation, _ in applications)
+    obligations = []
+    outstanding = Decimal(0)
+    for id in sorted(participant_ids):
+        for obligation in await list_participant_obligations(
+            session, owner_id=owner_id, ledger_id=ledger_id, participant_id=id
+        ):
+            if obligation.id in affected:
+                obligations.append(obligation)
+            if id == participant_id and obligation.remaining.currency == currency:
+                outstanding = _add(outstanding, Decimal(obligation.remaining.amount))
+    available = Decimal(0)
+    for credit in credits:
+        if credit.available.currency == currency:
+            available = _add(available, Decimal(credit.available.amount))
+    position = CorrectionParticipantPosition(
+        participantId=participant_id,
+        outstandingReceivablesBefore=_money(outstanding, currency),
+        outstandingReceivablesAfter=_money(outstanding, currency),
+        availableCreditBefore=_money(available, currency),
+        availableCreditAfter=_money(available, currency),
+    )
+    credit_correction = None
+    if origin:
+        credit_correction = ReceiptCreditCorrection(
+            origin=origin,
+            availableAfter=origin.available,
+            applications=[
+                ReceiptCreditApplication(
+                    settlementId=application.id,
+                    confirmationOrder=application.confirmation_order,
+                    transactionDate=application.transaction_date,
+                    obligationId=allocation.obligation_id,
+                    position=allocation.position,
+                    applicationTransactionId=allocation.transaction_id,
+                    originalApplied=_money(allocation.amount, currency),
+                    appliedBefore=_money(allocation.applied, currency),
+                    appliedAfter=_money(allocation.applied, currency),
+                    released=_money(Decimal(0), currency),
+                    restatementTransactionId=None,
+                )
+                for allocation, application in applications
+            ],
+            returns=(await credit_returns_by_origin(session, ledger_id, {source.id})).get(
+                source.id, []
+            ),
+            participantPosition=position,
+        )
+    plan = SettlementCorrectionPreview(
+        previewToken="",
+        settlementId=source.id,
+        participantId=participant_id,
+        originalScopeParticipantId=source.original_participant_id,
+        participantPositions=[position],
+        receivingAccountId=old_id,
+        receivingAccountChange=ReceivingAccountChange(
+            before=CorrectionAccountReference(id=old_id, name=old.account.name),
+            after=CorrectionAccountReference(id=new_id, name=new.account.name),
+        ),
+        transactionDate=source.transaction_date,
+        originalConfirmedAt=source.confirmed_at,
+        confirmationOrder=source.confirmation_order,
+        selectedObligationIds=source.selected_obligation_ids,
+        reason=draft.reason,
+        excessDisposition="none",
+        before=facts,
+        after=facts,
+        obligationsBefore=obligations,
+        obligationsAfter=obligations,
+        financialEffectsBefore=effects,
+        financialEffectsAfter=restated,
+        accountEffects=[
+            CorrectionAccountEffect(
+                accountId=balance.account.id,
+                nature=cast(Literal["asset", "liability"], balance.account.nature),
+                balanceBefore=_money(balance.current_balance, currency),
+                balanceAfter=_money(_add(balance.current_balance, delta), currency),
+            )
+            for balance, delta in ((old, old_delta.copy_negate()), (new, new_delta))
+        ],
+        creditCorrection=credit_correction,
+    )
+    state = (
+        plan.model_dump(mode="json", by_alias=True),
+        await _revision(session, source.id),
+        [
+            (
+                item.account.status,
+                str(item.account.tracking_start_date),
+                str(item.account.updated_at),
+            )
+            for item in (old, new)
+        ],
+    )
+    plan.preview_token = sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
+    return plan
+
+
+async def _revision(session: AsyncSession, settlement_id: UUID) -> int:
+    return (
+        await session.scalar(
+            select(func.coalesce(func.max(FinanceSettlementCorrection.revision), 0)).where(
+                FinanceSettlementCorrection.settlement_id == settlement_id
+            )
+        )
+    ) or 0
+
+
+def _stale_receipt() -> ApplicationProblem:
+    return _problem(
+        409,
+        "finance_settlement_correction_preview_stale",
+        "Receipt facts or effects changed. Refresh the complete preview and confirm again.",
+    )
+
+
 async def execute_create_settlement_correction(
     session: AsyncSession,
     *,
     owner_id: UUID,
     ledger_id: UUID,
-    command: SettlementCorrectionCommandV1,
+    command: SettlementCorrectionCommandV1 | SettlementAccountCorrectionCommandV4,
 ) -> UUID:
     plan = await preview_settlement_correction(
         session, owner_id=owner_id, ledger_id=ledger_id, draft=command, lock=True
     )
     if plan.preview_token != command.preview_token:
-        raise _problem(
-            409,
-            "finance_settlement_correction_preview_stale",
-            "Receipt facts or effects changed. Refresh the complete preview and confirm again.",
-        )
+        raise _stale_receipt()
     source = await _source(session, ledger_id, command.settlement_id)
-    revision = (
-        await session.scalar(
-            select(func.coalesce(func.max(FinanceSettlementCorrection.revision), 0)).where(
-                FinanceSettlementCorrection.settlement_id == source.id
-            )
-        )
-    ) or 0
     record = FinanceSettlementCorrection(
         ledger_id=ledger_id,
         settlement_id=source.id,
         actor_id=owner_id,
-        revision=revision + 1,
+        revision=await _revision(session, source.id) + 1,
         plan=plan.model_dump(mode="json", by_alias=True),
     )
     session.add(record)
     await session.flush()
+    if isinstance(command, SettlementAccountCorrectionCommandV4):
+        assert plan.receiving_account_change is not None
+        for effect in plan.financial_effects_after:
+            for movement in effect.movements:
+                if movement.account_id == command.corrected_receiving_account_id:
+                    await session.execute(
+                        update(FinanceAccountMovement)
+                        .where(
+                            FinanceAccountMovement.transaction_id == effect.transaction_id,
+                            FinanceAccountMovement.account_id == source.receiving_account_id,
+                        )
+                        .values(
+                            account_id=movement.account_id, amount=Decimal(movement.amount.amount)
+                        )
+                    )
+        source.receiving_account_id = command.corrected_receiving_account_id
+        await session.flush()
+        if await _effects(session, source) != plan.financial_effects_after:
+            raise RuntimeError("Receiving Account restatement did not match the confirmed plan")
+        for account_effect in plan.account_effects:
+            balance = await get_finance_account_balance(
+                session, ledger_id=ledger_id, account_id=account_effect.account_id
+            )
+            if balance is None or balance.current_balance != Decimal(
+                account_effect.balance_after.amount
+            ):
+                raise RuntimeError("Receipt Correction Account effects did not match the plan")
+        return record.id
     if plan.corrected_participant_id:
         source.original_participant_id = source.original_participant_id or source.participant_id
         source.participant_id = plan.corrected_participant_id

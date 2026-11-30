@@ -12,6 +12,8 @@ from core_console.database.dependencies import get_session
 from core_console.modules.finance.advances import _problem, require_advance_ledger
 from core_console.modules.finance.api import _run_finance_workflow
 from core_console.modules.finance.settlement_correction_schemas import (
+    SettlementAccountCorrectionCommandV4,
+    SettlementAccountCorrectionDraft,
     SettlementAttributionCorrectionCommandV3,
     SettlementAttributionCorrectionDraft,
     SettlementCorrectionCommandV2,
@@ -66,7 +68,12 @@ def _request_schema(model: type[SettlementCorrectionDraftV2]) -> dict[str, objec
             return [inline(item) for item in value]
         return value
 
-    return cast(dict[str, object], inline(schema))
+    account_model = (
+        SettlementAccountCorrectionCommandV4
+        if issubclass(model, SettlementCorrectionCommandV2)
+        else SettlementAccountCorrectionDraft
+    )
+    return {"anyOf": [cast(dict[str, object], inline(schema)), account_model.model_json_schema()]}
 
 
 @router.post(
@@ -92,10 +99,11 @@ async def post_preview(
 ) -> SettlementCorrectionPreview:
     await _run_finance_workflow(require_advance_ledger(session, actor.id, ledger_id))
     try:
-        draft: SettlementCorrectionDraftV1 = TypeAdapter(
+        draft: SettlementCorrectionDraftV1 | SettlementAccountCorrectionDraft = TypeAdapter(
             SettlementCorrectionDraftV1
             | SettlementCorrectionDraftV2
             | SettlementAttributionCorrectionDraft
+            | SettlementAccountCorrectionDraft
         ).validate_json(await request.body())
     except ValidationError:
         raise _problem(

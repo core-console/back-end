@@ -4504,6 +4504,26 @@
         "title": "CorrectionAccountEffect",
         "type": "object"
       },
+      "CorrectionAccountReference": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "CorrectionAccountReference",
+        "type": "object"
+      },
       "CorrectionCashAllocation": {
         "additionalProperties": false,
         "properties": {
@@ -7724,6 +7744,23 @@
         "title": "ReceiptFinancialEffect",
         "type": "object"
       },
+      "ReceivingAccountChange": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/CorrectionAccountReference"
+          },
+          "before": {
+            "$ref": "#/components/schemas/CorrectionAccountReference"
+          }
+        },
+        "required": [
+          "before",
+          "after"
+        ],
+        "title": "ReceivingAccountChange",
+        "type": "object"
+      },
       "ReplaceBalanceAdjustmentRequest": {
         "additionalProperties": false,
         "description": "Stale-safe target command replacing one existing Adjustment.",
@@ -8400,7 +8437,8 @@
             "enum": [
               "1",
               "2",
-              "3"
+              "3",
+              "4"
             ],
             "title": "Commandversion",
             "type": "string"
@@ -8517,7 +8555,8 @@
             "enum": [
               "1",
               "2",
-              "3"
+              "3",
+              "4"
             ],
             "title": "Commandversion",
             "type": "string"
@@ -8787,6 +8826,16 @@
             "title": "Reason",
             "type": "string"
           },
+          "receivingAccountChange": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReceivingAccountChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "receivingAccountId": {
             "anyOf": [
               {
@@ -8905,7 +8954,8 @@
             "enum": [
               "1",
               "2",
-              "3"
+              "3",
+              "4"
             ],
             "title": "Commandversion",
             "type": "string"
@@ -9082,6 +9132,16 @@
             "title": "Reason",
             "type": "string"
           },
+          "receivingAccountChange": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReceivingAccountChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "receivingAccountId": {
             "anyOf": [
               {
@@ -9163,7 +9223,8 @@
             "enum": [
               "1",
               "2",
-              "3"
+              "3",
+              "4"
             ],
             "title": "Commandversion",
             "type": "string"
@@ -9231,7 +9292,8 @@
             "enum": [
               "1",
               "2",
-              "3"
+              "3",
+              "4"
             ],
             "title": "Commandversion",
             "type": "string"
@@ -16008,110 +16070,147 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": false,
-                "properties": {
-                  "amount": {
+                "anyOf": [
+                  {
                     "additionalProperties": false,
                     "properties": {
                       "amount": {
-                        "description": "Plain base-10 decimal string. A non-zero value may have at most 131,072 integer digits after insignificant leading zeros are removed. V1 precision is CNY/USD: 2 and JPY: 0; excess fractional digits are invalid, even zeros.",
-                        "title": "Amount",
-                        "type": "string"
-                      },
-                      "currency": {
-                        "enum": [
-                          "CNY",
-                          "JPY",
-                          "USD"
+                        "additionalProperties": false,
+                        "properties": {
+                          "amount": {
+                            "description": "Plain base-10 decimal string. A non-zero value may have at most 131,072 integer digits after insignificant leading zeros are removed. V1 precision is CNY/USD: 2 and JPY: 0; excess fractional digits are invalid, even zeros.",
+                            "title": "Amount",
+                            "type": "string"
+                          },
+                          "currency": {
+                            "enum": [
+                              "CNY",
+                              "JPY",
+                              "USD"
+                            ],
+                            "title": "Currency",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "amount",
+                          "currency"
                         ],
-                        "title": "Currency",
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "amount",
-                      "currency"
-                    ],
-                    "title": "OpeningBalanceV1",
-                    "type": "object"
-                  },
-                  "categoryId": {
-                    "anyOf": [
-                      {
+                        "title": "OpeningBalanceV1",
+                        "type": "object"
+                      },
+                      "categoryId": {
+                        "anyOf": [
+                          {
+                            "format": "uuid",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Categoryid"
+                      },
+                      "correctedParticipantId": {
                         "format": "uuid",
+                        "title": "Correctedparticipantid",
                         "type": "string"
                       },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "title": "Categoryid"
-                  },
-                  "correctedParticipantId": {
-                    "format": "uuid",
-                    "title": "Correctedparticipantid",
-                    "type": "string"
-                  },
-                  "excessDisposition": {
-                    "enum": [
-                      "none",
-                      "retainCredit",
-                      "acceptIncome"
-                    ],
-                    "title": "Excessdisposition",
-                    "type": "string"
-                  },
-                  "forgivenessAmount": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "amount": {
-                        "description": "Plain base-10 decimal string. A non-zero value may have at most 131,072 integer digits after insignificant leading zeros are removed. V1 precision is CNY/USD: 2 and JPY: 0; excess fractional digits are invalid, even zeros.",
-                        "title": "Amount",
-                        "type": "string"
-                      },
-                      "currency": {
+                      "excessDisposition": {
                         "enum": [
-                          "CNY",
-                          "JPY",
-                          "USD"
+                          "none",
+                          "retainCredit",
+                          "acceptIncome"
                         ],
-                        "title": "Currency",
+                        "title": "Excessdisposition",
+                        "type": "string"
+                      },
+                      "forgivenessAmount": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "amount": {
+                            "description": "Plain base-10 decimal string. A non-zero value may have at most 131,072 integer digits after insignificant leading zeros are removed. V1 precision is CNY/USD: 2 and JPY: 0; excess fractional digits are invalid, even zeros.",
+                            "title": "Amount",
+                            "type": "string"
+                          },
+                          "currency": {
+                            "enum": [
+                              "CNY",
+                              "JPY",
+                              "USD"
+                            ],
+                            "title": "Currency",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "amount",
+                          "currency"
+                        ],
+                        "title": "OpeningBalanceV1",
+                        "type": "object"
+                      },
+                      "previewToken": {
+                        "pattern": "^[0-9a-f]{64}$",
+                        "title": "Previewtoken",
+                        "type": "string"
+                      },
+                      "reason": {
+                        "maxLength": 500,
+                        "title": "Reason",
+                        "type": "string"
+                      },
+                      "settlementId": {
+                        "format": "uuid",
+                        "title": "Settlementid",
                         "type": "string"
                       }
                     },
                     "required": [
+                      "settlementId",
+                      "reason",
                       "amount",
-                      "currency"
+                      "excessDisposition",
+                      "categoryId",
+                      "previewToken"
                     ],
-                    "title": "OpeningBalanceV1",
+                    "title": "SettlementCorrectionCommandV2",
                     "type": "object"
                   },
-                  "previewToken": {
-                    "pattern": "^[0-9a-f]{64}$",
-                    "title": "Previewtoken",
-                    "type": "string"
-                  },
-                  "reason": {
-                    "maxLength": 500,
-                    "title": "Reason",
-                    "type": "string"
-                  },
-                  "settlementId": {
-                    "format": "uuid",
-                    "title": "Settlementid",
-                    "type": "string"
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "correctedReceivingAccountId": {
+                        "format": "uuid",
+                        "title": "Correctedreceivingaccountid",
+                        "type": "string"
+                      },
+                      "previewToken": {
+                        "pattern": "^[0-9a-f]{64}$",
+                        "title": "Previewtoken",
+                        "type": "string"
+                      },
+                      "reason": {
+                        "maxLength": 500,
+                        "title": "Reason",
+                        "type": "string"
+                      },
+                      "settlementId": {
+                        "format": "uuid",
+                        "title": "Settlementid",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "settlementId",
+                      "reason",
+                      "correctedReceivingAccountId",
+                      "previewToken"
+                    ],
+                    "title": "SettlementAccountCorrectionCommandV4",
+                    "type": "object"
                   }
-                },
-                "required": [
-                  "settlementId",
-                  "amount",
-                  "reason",
-                  "excessDisposition",
-                  "categoryId",
-                  "previewToken"
-                ],
-                "title": "SettlementCorrectionCommandV2",
-                "type": "object"
+                ]
               }
             }
           },
@@ -16225,104 +16324,135 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": false,
-                "properties": {
-                  "amount": {
+                "anyOf": [
+                  {
                     "additionalProperties": false,
                     "properties": {
                       "amount": {
-                        "description": "Plain base-10 decimal string. A non-zero value may have at most 131,072 integer digits after insignificant leading zeros are removed. V1 precision is CNY/USD: 2 and JPY: 0; excess fractional digits are invalid, even zeros.",
-                        "title": "Amount",
-                        "type": "string"
-                      },
-                      "currency": {
-                        "enum": [
-                          "CNY",
-                          "JPY",
-                          "USD"
+                        "additionalProperties": false,
+                        "properties": {
+                          "amount": {
+                            "description": "Plain base-10 decimal string. A non-zero value may have at most 131,072 integer digits after insignificant leading zeros are removed. V1 precision is CNY/USD: 2 and JPY: 0; excess fractional digits are invalid, even zeros.",
+                            "title": "Amount",
+                            "type": "string"
+                          },
+                          "currency": {
+                            "enum": [
+                              "CNY",
+                              "JPY",
+                              "USD"
+                            ],
+                            "title": "Currency",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "amount",
+                          "currency"
                         ],
-                        "title": "Currency",
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "amount",
-                      "currency"
-                    ],
-                    "title": "OpeningBalanceV1",
-                    "type": "object"
-                  },
-                  "categoryId": {
-                    "anyOf": [
-                      {
+                        "title": "OpeningBalanceV1",
+                        "type": "object"
+                      },
+                      "categoryId": {
+                        "anyOf": [
+                          {
+                            "format": "uuid",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Categoryid"
+                      },
+                      "correctedParticipantId": {
                         "format": "uuid",
+                        "title": "Correctedparticipantid",
                         "type": "string"
                       },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "title": "Categoryid"
-                  },
-                  "correctedParticipantId": {
-                    "format": "uuid",
-                    "title": "Correctedparticipantid",
-                    "type": "string"
-                  },
-                  "excessDisposition": {
-                    "enum": [
-                      "none",
-                      "retainCredit",
-                      "acceptIncome"
-                    ],
-                    "title": "Excessdisposition",
-                    "type": "string"
-                  },
-                  "forgivenessAmount": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "amount": {
-                        "description": "Plain base-10 decimal string. A non-zero value may have at most 131,072 integer digits after insignificant leading zeros are removed. V1 precision is CNY/USD: 2 and JPY: 0; excess fractional digits are invalid, even zeros.",
-                        "title": "Amount",
-                        "type": "string"
-                      },
-                      "currency": {
+                      "excessDisposition": {
                         "enum": [
-                          "CNY",
-                          "JPY",
-                          "USD"
+                          "none",
+                          "retainCredit",
+                          "acceptIncome"
                         ],
-                        "title": "Currency",
+                        "title": "Excessdisposition",
+                        "type": "string"
+                      },
+                      "forgivenessAmount": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "amount": {
+                            "description": "Plain base-10 decimal string. A non-zero value may have at most 131,072 integer digits after insignificant leading zeros are removed. V1 precision is CNY/USD: 2 and JPY: 0; excess fractional digits are invalid, even zeros.",
+                            "title": "Amount",
+                            "type": "string"
+                          },
+                          "currency": {
+                            "enum": [
+                              "CNY",
+                              "JPY",
+                              "USD"
+                            ],
+                            "title": "Currency",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "amount",
+                          "currency"
+                        ],
+                        "title": "OpeningBalanceV1",
+                        "type": "object"
+                      },
+                      "reason": {
+                        "maxLength": 500,
+                        "title": "Reason",
+                        "type": "string"
+                      },
+                      "settlementId": {
+                        "format": "uuid",
+                        "title": "Settlementid",
                         "type": "string"
                       }
                     },
                     "required": [
+                      "settlementId",
+                      "reason",
                       "amount",
-                      "currency"
+                      "excessDisposition",
+                      "categoryId"
                     ],
-                    "title": "OpeningBalanceV1",
+                    "title": "SettlementCorrectionDraftV2",
                     "type": "object"
                   },
-                  "reason": {
-                    "maxLength": 500,
-                    "title": "Reason",
-                    "type": "string"
-                  },
-                  "settlementId": {
-                    "format": "uuid",
-                    "title": "Settlementid",
-                    "type": "string"
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "correctedReceivingAccountId": {
+                        "format": "uuid",
+                        "title": "Correctedreceivingaccountid",
+                        "type": "string"
+                      },
+                      "reason": {
+                        "maxLength": 500,
+                        "title": "Reason",
+                        "type": "string"
+                      },
+                      "settlementId": {
+                        "format": "uuid",
+                        "title": "Settlementid",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "settlementId",
+                      "reason",
+                      "correctedReceivingAccountId"
+                    ],
+                    "title": "SettlementAccountCorrectionDraft",
+                    "type": "object"
                   }
-                },
-                "required": [
-                  "settlementId",
-                  "amount",
-                  "reason",
-                  "excessDisposition",
-                  "categoryId"
-                ],
-                "title": "SettlementCorrectionDraftV2",
-                "type": "object"
+                ]
               }
             }
           },

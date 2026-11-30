@@ -45,6 +45,7 @@ from core_console.modules.finance.service import (
     execute_create_internal_transfer_transaction,
 )
 from core_console.modules.finance.settlement_correction_schemas import (
+    SettlementAccountCorrectionCommandV4,
     SettlementAttributionCorrectionCommandV3,
     SettlementCorrectionCommandV1,
     SettlementCorrectionCommandV2,
@@ -309,7 +310,7 @@ async def _submit_create(
             )
         )
         or (version in ("3", "4", "5", "6", "7", "8") and operation == "createFinanceSettlement")
-        or (version == "3" and operation == "createFinanceSettlementCorrection")
+        or (version in ("3", "4") and operation == "createFinanceSettlementCorrection")
     ):
         raise submission_problem(
             422, "finance_command_version_unsupported", "Command version is not supported."
@@ -328,6 +329,7 @@ async def _submit_create(
             | type[AdjustmentCommandV1]
             | type[AdvanceCorrectionCommandV1]
             | type[SettlementCorrectionCommandV1]
+            | type[SettlementAccountCorrectionCommandV4]
             | type[AdvanceCommandV1]
             | type[AdvanceCommandV2]
             | type[SettlementCommandV1]
@@ -341,7 +343,9 @@ async def _submit_create(
             if version == "1"
             else SettlementCorrectionCommandV2
             if version == "2"
-            else SettlementAttributionCorrectionCommandV3,
+            else SettlementAttributionCorrectionCommandV3
+            if version == "3"
+            else SettlementAccountCorrectionCommandV4,
             "createFinanceLedger": LedgerCommandV1,
             "createFinanceAccount": AccountCommandV1,
             "createFinanceCategory": CategoryCommandV1,
@@ -480,6 +484,7 @@ async def _submit_create(
                 AdjustmentCommandV1,
                 AdvanceCorrectionCommandV1,
                 SettlementCorrectionCommandV1,
+                SettlementAccountCorrectionCommandV4,
                 AdvanceCommandV1,
                 AdvanceCommandV2,
                 SettlementCommandV1,
@@ -559,7 +564,9 @@ async def _submit_create(
                     session, owner_id=owner_id, ledger_id=target_ledger_id, command=body
                 )
                 resource_type = "settlement"
-            elif isinstance(body, SettlementCorrectionCommandV1):
+            elif isinstance(
+                body, (SettlementCorrectionCommandV1, SettlementAccountCorrectionCommandV4)
+            ):
                 assert target_ledger_id is not None
                 resource_id = await execute_create_settlement_correction(
                     session, owner_id=owner_id, ledger_id=target_ledger_id, command=body
@@ -693,6 +700,7 @@ async def _submit_create(
                     "finance_settlement_not_found",
                     "finance_settlement_correction_preview_stale",
                     "finance_settlement_correction_ineligible",
+                    "finance_linked_record_protected",
                     "finance_category_not_found",
                     "finance_category_archived",
                     "finance_participant_not_found",

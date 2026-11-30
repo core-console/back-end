@@ -20,15 +20,10 @@ from core_console.modules.finance.settlement_schemas import CreditOriginResponse
 from core_console.modules.finance.submission_commands import OpeningBalanceV1
 
 
-class SettlementCorrectionDraftV1(BaseModel):
+class SettlementCorrectionIntent(BaseModel):
     model_config = ConfigDict(extra="forbid")
     settlement_id: UUID = Field(alias="settlementId")
-    amount: OpeningBalanceV1
     reason: str = Field(strict=True, json_schema_extra={"maxLength": 500})
-    excess_disposition: Literal["none", "retainCredit", "acceptIncome"] = Field(
-        alias="excessDisposition"
-    )
-    category_id: UUID | None = Field(alias="categoryId")
 
     @field_validator("reason")
     @classmethod
@@ -37,6 +32,14 @@ class SettlementCorrectionDraftV1(BaseModel):
         if not 1 <= len(value) <= 500:
             raise ValueError("Correction reason must contain 1 to 500 characters.")
         return value
+
+
+class SettlementCorrectionDraftV1(SettlementCorrectionIntent):
+    amount: OpeningBalanceV1
+    excess_disposition: Literal["none", "retainCredit", "acceptIncome"] = Field(
+        alias="excessDisposition"
+    )
+    category_id: UUID | None = Field(alias="categoryId")
 
     @model_validator(mode="after")
     def valid_receipt(self) -> Self:
@@ -107,6 +110,22 @@ class SettlementAttributionCorrectionCommandV3(
     pass
 
 
+class SettlementAccountCorrectionDraft(SettlementCorrectionIntent):
+    corrected_receiving_account_id: UUID = Field(alias="correctedReceivingAccountId")
+
+
+class SettlementAccountCorrectionCommandV4(SettlementAccountCorrectionDraft):
+    preview_token: str = Field(alias="previewToken", strict=True, pattern=r"^[0-9a-f]{64}$")
+
+    def canonical(self) -> dict[str, object]:
+        return {
+            "settlementId": str(self.settlement_id),
+            "correctedReceivingAccountId": str(self.corrected_receiving_account_id),
+            "reason": self.reason,
+            "previewToken": self.preview_token,
+        }
+
+
 class CorrectionCashAllocation(_Projection):
     position: int
     obligation_id: UUID = Field(alias="obligationId")
@@ -156,6 +175,16 @@ class ReceiptCreditCorrection(_Projection):
     )
 
 
+class CorrectionAccountReference(_Projection):
+    id: UUID
+    name: str
+
+
+class ReceivingAccountChange(_Projection):
+    before: CorrectionAccountReference
+    after: CorrectionAccountReference
+
+
 class SettlementCorrectionPreview(_Projection):
     preview_token: str = Field(alias="previewToken")
     settlement_id: UUID = Field(alias="settlementId")
@@ -170,6 +199,9 @@ class SettlementCorrectionPreview(_Projection):
         default_factory=list, alias="participantPositions", exclude_if=lambda value: not value
     )
     receiving_account_id: UUID | None = Field(alias="receivingAccountId")
+    receiving_account_change: ReceivingAccountChange | None = Field(
+        default=None, alias="receivingAccountChange", exclude_if=lambda value: value is None
+    )
     transaction_date: date = Field(alias="transactionDate")
     original_confirmed_at: datetime = Field(alias="originalConfirmedAt")
     confirmation_order: int = Field(alias="confirmationOrder")

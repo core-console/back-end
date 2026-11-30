@@ -75,7 +75,7 @@ def test_correction_contract_exposes_complete_plans_and_own_recovery_evidence(ap
         "Finance-Command-Version",
         "Finance-Submission-Owner",
     }
-    intent = create["requestBody"]["content"]["application/json"]["schema"]
+    intent, account_intent = create["requestBody"]["content"]["application/json"]["schema"]["anyOf"]
     assert intent["additionalProperties"] is False
     assert {
         "settlementId",
@@ -96,8 +96,19 @@ def test_correction_contract_exposes_complete_plans_and_own_recovery_evidence(ap
     } <= preview.keys()
     receipt = components["SettlementCorrectionCreatedReceipt"]["properties"]
     assert receipt["operation"]["const"] == "createFinanceSettlementCorrection"
-    assert receipt["commandVersion"]["enum"] == ["1", "2", "3"]
+    assert receipt["commandVersion"]["enum"] == ["1", "2", "3", "4"]
     assert "correctedParticipantId" in intent["properties"]
-    assert {"correctedParticipantId", "participantPositions"} <= preview.keys()
+    assert account_intent["additionalProperties"] is False
+    assert set(account_intent["required"]) == {
+        "settlementId",
+        "reason",
+        "correctedReceivingAccountId",
+        "previewToken",
+    }
+    assert {
+        "correctedParticipantId",
+        "participantPositions",
+        "receivingAccountChange",
+    } <= preview.keys()
     recovery = components["SubmissionReceipt"]
     assert "createFinanceSettlementCorrection" in recovery["discriminator"]["mapping"]
