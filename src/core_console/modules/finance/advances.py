@@ -436,6 +436,7 @@ async def inspect_advance(
         "ledgerId": ledger_id,
         "fundingAccountId": advance.funding_account_id,
         "transactionDate": advance.transaction_date,
+        "originalTransactionDate": advance.original_transaction_date,
         "note": advance.note,
         "confirmedAt": advance.confirmed_at,
         "amount": _money(total, obligation.currency),

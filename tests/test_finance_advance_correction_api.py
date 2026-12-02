@@ -75,9 +75,20 @@ def test_correction_contract_exposes_complete_plans_and_own_recovery_evidence(ap
         "Finance-Command-Version",
         "Finance-Submission-Owner",
     }
-    intent = create["requestBody"]["content"]["application/json"]["schema"]
+    intent, date_intent = create["requestBody"]["content"]["application/json"]["schema"]["anyOf"]
     assert intent["additionalProperties"] is False
     assert {"advanceId", "reason", "participantShares", "previewToken"} <= set(intent["required"])
+    assert date_intent["additionalProperties"] is False
+    assert (
+        set(date_intent["properties"])
+        == set(date_intent["required"])
+        == {
+            "advanceId",
+            "reason",
+            "correctedTransactionDate",
+            "previewToken",
+        }
+    )
     components = schema["components"]["schemas"]
     preview = components["AdvanceCorrectionPreview"]["properties"]
     assert {
@@ -89,7 +100,7 @@ def test_correction_contract_exposes_complete_plans_and_own_recovery_evidence(ap
     } <= preview.keys()
     receipt = components["AdvanceCorrectionCreatedReceipt"]["properties"]
     assert receipt["operation"]["const"] == "createFinanceAdvanceCorrection"
-    assert receipt["commandVersion"]["enum"] == ["1", "2"]
+    assert receipt["commandVersion"]["enum"] == ["1", "2", "3"]
     assert "debtorAttribution" in intent["properties"]
     assert {"debtorAttribution", "participantPositions"} <= preview.keys()
     recovery = components["SubmissionReceipt"]

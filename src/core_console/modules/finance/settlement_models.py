@@ -101,6 +101,7 @@ class FinanceSettlement(Base):
     paying_account_id: Mapped[UUID | None] = mapped_column(PostgreSQLUUID(as_uuid=True))
     reason: Mapped[str | None] = mapped_column(Text)
     transaction_date: Mapped[date] = mapped_column(Date)
+    original_transaction_date: Mapped[date | None] = mapped_column(Date)
     amount: Mapped[Decimal] = mapped_column(Numeric())
     effective_cash_amount: Mapped[Decimal | None] = mapped_column(Numeric())
     currency: Mapped[str] = mapped_column(Text)

@@ -1,10 +1,10 @@
 """Closed original-fact correction intent, complete plans and retained history."""
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
 from core_console.modules.finance.advance_schemas import (
     AdvanceDraftV2,
@@ -15,6 +15,7 @@ from core_console.modules.finance.advance_schemas import (
 )
 from core_console.modules.finance.schemas import MoneyResponse
 from core_console.modules.finance.settlement_schemas import CreditOriginResponse
+from core_console.modules.finance.submission_commands import _civil_date_v1
 
 
 class AdvanceCorrectionDraftV1(AdvanceDraftV2):
@@ -62,6 +63,35 @@ class AdvanceAttributionCorrectionCommandV2(
     AdvanceAttributionCorrectionDraft, AdvanceCorrectionCommandV1
 ):
     pass
+
+
+class AdvanceDateCorrectionDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    advance_id: UUID = Field(alias="advanceId")
+    corrected_transaction_date: Annotated[date, BeforeValidator(_civil_date_v1)] = Field(
+        alias="correctedTransactionDate"
+    )
+    reason: str = Field(strict=True, json_schema_extra={"maxLength": 500})
+
+    @field_validator("reason")
+    @classmethod
+    def meaningful_reason(cls, value: str) -> str:
+        return AdvanceCorrectionDraftV1.meaningful_reason(value)
+
+    def canonical(self) -> dict[str, object]:
+        return {
+            "advanceId": str(self.advance_id),
+            "correctedTransactionDate": self.corrected_transaction_date.isoformat(),
+            "reason": self.reason,
+        }
+
+
+class AdvanceDateCorrectionCommandV3(AdvanceDateCorrectionDraft):
+    preview_token: str = Field(alias="previewToken", strict=True, pattern=r"^[0-9a-f]{64}$")
+
+    def canonical(self) -> dict[str, object]:
+        return {**super().canonical(), "previewToken": self.preview_token}
 
 
 class CorrectionMovement(_Projection):

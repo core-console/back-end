@@ -2,10 +2,10 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
 from core_console.modules.finance.advance_correction_schemas import (
     CorrectionAccountEffect,
@@ -17,7 +17,7 @@ from core_console.modules.finance.advance_correction_schemas import (
 from core_console.modules.finance.advance_schemas import ObligationResponse, _Projection
 from core_console.modules.finance.schemas import MoneyResponse
 from core_console.modules.finance.settlement_schemas import CreditOriginResponse
-from core_console.modules.finance.submission_commands import OpeningBalanceV1
+from core_console.modules.finance.submission_commands import OpeningBalanceV1, _civil_date_v1
 
 
 class SettlementCorrectionIntent(BaseModel):
@@ -126,6 +126,26 @@ class SettlementAccountCorrectionCommandV4(SettlementAccountCorrectionDraft):
         }
 
 
+class SettlementDateCorrectionDraft(SettlementCorrectionIntent):
+    corrected_transaction_date: Annotated[date, BeforeValidator(_civil_date_v1)] = Field(
+        alias="correctedTransactionDate"
+    )
+
+    def canonical(self) -> dict[str, object]:
+        return {
+            "settlementId": str(self.settlement_id),
+            "correctedTransactionDate": self.corrected_transaction_date.isoformat(),
+            "reason": self.reason,
+        }
+
+
+class SettlementDateCorrectionCommandV5(SettlementDateCorrectionDraft):
+    preview_token: str = Field(alias="previewToken", strict=True, pattern=r"^[0-9a-f]{64}$")
+
+    def canonical(self) -> dict[str, object]:
+        return {**super().canonical(), "previewToken": self.preview_token}
+
+
 class CorrectionCashAllocation(_Projection):
     position: int
     obligation_id: UUID = Field(alias="obligationId")
@@ -203,6 +223,12 @@ class SettlementCorrectionPreview(_Projection):
         default=None, alias="receivingAccountChange", exclude_if=lambda value: value is None
     )
     transaction_date: date = Field(alias="transactionDate")
+    original_transaction_date: date | None = Field(
+        default=None, alias="originalTransactionDate", exclude_if=lambda value: value is None
+    )
+    corrected_transaction_date: date | None = Field(
+        default=None, alias="correctedTransactionDate", exclude_if=lambda value: value is None
+    )
     original_confirmed_at: datetime = Field(alias="originalConfirmedAt")
     confirmation_order: int = Field(alias="confirmationOrder")
     selected_obligation_ids: list[UUID] | None = Field(alias="selectedObligationIds")

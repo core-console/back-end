@@ -18,6 +18,7 @@ from starlette.datastructures import Headers
 from core_console.modules.finance.advance_correction_schemas import (
     AdvanceAttributionCorrectionCommandV2,
     AdvanceCorrectionCommandV1,
+    AdvanceDateCorrectionCommandV3,
 )
 from core_console.modules.finance.advance_corrections import execute_create_advance_correction
 from core_console.modules.finance.advance_schemas import AdvanceCommandV1, AdvanceCommandV2
@@ -49,6 +50,7 @@ from core_console.modules.finance.settlement_correction_schemas import (
     SettlementAttributionCorrectionCommandV3,
     SettlementCorrectionCommandV1,
     SettlementCorrectionCommandV2,
+    SettlementDateCorrectionCommandV5,
 )
 from core_console.modules.finance.settlement_corrections import execute_create_settlement_correction
 from core_console.modules.finance.settlement_schemas import (
@@ -310,7 +312,8 @@ async def _submit_create(
             )
         )
         or (version in ("3", "4", "5", "6", "7", "8") and operation == "createFinanceSettlement")
-        or (version in ("3", "4") and operation == "createFinanceSettlementCorrection")
+        or (version in ("3", "4", "5") and operation == "createFinanceSettlementCorrection")
+        or (version == "3" and operation == "createFinanceAdvanceCorrection")
     ):
         raise submission_problem(
             422, "finance_command_version_unsupported", "Command version is not supported."
@@ -328,8 +331,10 @@ async def _submit_create(
             | type[AccountCommandV1]
             | type[AdjustmentCommandV1]
             | type[AdvanceCorrectionCommandV1]
+            | type[AdvanceDateCorrectionCommandV3]
             | type[SettlementCorrectionCommandV1]
             | type[SettlementAccountCorrectionCommandV4]
+            | type[SettlementDateCorrectionCommandV5]
             | type[AdvanceCommandV1]
             | type[AdvanceCommandV2]
             | type[SettlementCommandV1]
@@ -338,14 +343,18 @@ async def _submit_create(
         ] = {
             "createFinanceAdvanceCorrection": AdvanceCorrectionCommandV1
             if version == "1"
-            else AdvanceAttributionCorrectionCommandV2,
+            else AdvanceAttributionCorrectionCommandV2
+            if version == "2"
+            else AdvanceDateCorrectionCommandV3,
             "createFinanceSettlementCorrection": SettlementCorrectionCommandV1
             if version == "1"
             else SettlementCorrectionCommandV2
             if version == "2"
             else SettlementAttributionCorrectionCommandV3
             if version == "3"
-            else SettlementAccountCorrectionCommandV4,
+            else SettlementAccountCorrectionCommandV4
+            if version == "4"
+            else SettlementDateCorrectionCommandV5,
             "createFinanceLedger": LedgerCommandV1,
             "createFinanceAccount": AccountCommandV1,
             "createFinanceCategory": CategoryCommandV1,
@@ -483,8 +492,10 @@ async def _submit_create(
                 TransferCommandV1,
                 AdjustmentCommandV1,
                 AdvanceCorrectionCommandV1,
+                AdvanceDateCorrectionCommandV3,
                 SettlementCorrectionCommandV1,
                 SettlementAccountCorrectionCommandV4,
+                SettlementDateCorrectionCommandV5,
                 AdvanceCommandV1,
                 AdvanceCommandV2,
                 SettlementCommandV1,
@@ -565,14 +576,19 @@ async def _submit_create(
                 )
                 resource_type = "settlement"
             elif isinstance(
-                body, (SettlementCorrectionCommandV1, SettlementAccountCorrectionCommandV4)
+                body,
+                (
+                    SettlementCorrectionCommandV1,
+                    SettlementAccountCorrectionCommandV4,
+                    SettlementDateCorrectionCommandV5,
+                ),
             ):
                 assert target_ledger_id is not None
                 resource_id = await execute_create_settlement_correction(
                     session, owner_id=owner_id, ledger_id=target_ledger_id, command=body
                 )
                 resource_type = "settlementCorrection"
-            elif isinstance(body, AdvanceCorrectionCommandV1):
+            elif isinstance(body, (AdvanceCorrectionCommandV1, AdvanceDateCorrectionCommandV3)):
                 assert target_ledger_id is not None
                 resource_id = await execute_create_advance_correction(
                     session, owner_id=owner_id, ledger_id=target_ledger_id, command=body

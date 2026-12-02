@@ -186,6 +186,9 @@ class ForgivenessResponse(_Projection, SelectedScope):
         default=None, alias="originalParticipantId", exclude_if=lambda value: value is None
     )
     transaction_date: date = Field(alias="transactionDate")
+    original_transaction_date: date | None = Field(
+        default=None, alias="originalTransactionDate", exclude_if=lambda value: value is None
+    )
     amount: MoneyResponse
     effective_forgiveness_amount: MoneyResponse | None = Field(
         default=None, alias="effectiveForgivenessAmount", exclude_if=lambda value: value is None
@@ -334,6 +337,9 @@ class CombinedSettlementResponse(_Projection, SelectedScope):
     )
     receiving_account_id: UUID = Field(alias="receivingAccountId")
     transaction_date: date = Field(alias="transactionDate")
+    original_transaction_date: date | None = Field(
+        default=None, alias="originalTransactionDate", exclude_if=lambda value: value is None
+    )
     amount: MoneyResponse
     forgiveness_amount: MoneyResponse = Field(alias="forgivenessAmount")
     effective_cash_amount: MoneyResponse | None = Field(
@@ -408,6 +414,9 @@ class SettlementResponse(_Projection):
     )
     receiving_account_id: UUID = Field(alias="receivingAccountId")
     transaction_date: date = Field(alias="transactionDate")
+    original_transaction_date: date | None = Field(
+        default=None, alias="originalTransactionDate", exclude_if=lambda value: value is None
+    )
     amount: MoneyResponse
     note: str | None
     confirmed_at: datetime = Field(alias="confirmedAt")

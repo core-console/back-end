@@ -154,6 +154,9 @@ class _AdvanceSource(_Projection):
     ledger_id: UUID = Field(alias="ledgerId")
     funding_account_id: UUID = Field(alias="fundingAccountId")
     transaction_date: date = Field(alias="transactionDate")
+    original_transaction_date: date | None = Field(
+        default=None, alias="originalTransactionDate", exclude_if=lambda value: value is None
+    )
     note: str | None
     confirmed_at: datetime = Field(alias="confirmedAt")
     amount: MoneyResponse

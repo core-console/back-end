@@ -53,6 +53,7 @@ class FinanceAdvance(Base):
     funding_account_id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True))
     transaction_id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True))
     transaction_date: Mapped[date] = mapped_column(Date)
+    original_transaction_date: Mapped[date | None] = mapped_column(Date)
     note: Mapped[str | None] = mapped_column(Text)
     owner_share: Mapped[Decimal] = mapped_column(Numeric(), server_default=text("0"))
     command_version: Mapped[str] = mapped_column(Text, server_default=text("'1'"))

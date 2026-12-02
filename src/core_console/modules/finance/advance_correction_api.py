@@ -15,6 +15,8 @@ from core_console.modules.finance.advance_correction_schemas import (
     AdvanceCorrectionDraftV1,
     AdvanceCorrectionPreview,
     AdvanceCorrectionResponse,
+    AdvanceDateCorrectionCommandV3,
+    AdvanceDateCorrectionDraft,
 )
 from core_console.modules.finance.advance_corrections import (
     inspect_advance_correction,
@@ -52,7 +54,12 @@ def _request_schema(model: type[AdvanceCorrectionDraftV1]) -> dict[str, object]:
             return [inline(item) for item in value]
         return value
 
-    return cast(dict[str, object], inline(schema))
+    date_model = (
+        AdvanceDateCorrectionCommandV3
+        if issubclass(model, AdvanceAttributionCorrectionCommandV2)
+        else AdvanceDateCorrectionDraft
+    )
+    return {"anyOf": [cast(dict[str, object], inline(schema)), date_model.model_json_schema()]}
 
 
 @router.post(
@@ -79,8 +86,10 @@ async def post_preview(
 ) -> AdvanceCorrectionPreview:
     await _run_finance_workflow(require_advance_ledger(session, actor.id, ledger_id))
     try:
-        draft: AdvanceCorrectionDraftV1 = TypeAdapter(
-            AdvanceCorrectionDraftV1 | AdvanceAttributionCorrectionDraft
+        draft: AdvanceCorrectionDraftV1 | AdvanceDateCorrectionDraft = TypeAdapter(
+            AdvanceCorrectionDraftV1
+            | AdvanceAttributionCorrectionDraft
+            | AdvanceDateCorrectionDraft
         ).validate_json(await request.body())
     except ValidationError:
         raise _problem(

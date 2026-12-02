@@ -531,13 +531,27 @@ async def inspect_settlement(
         )
         .exists()
     )
-    corrected_after_receipt = (
-        select(FinanceAdvanceCorrection.id)
+    restated_settlement_date_through_receipt = (
+        resolution_through_receipt.with_only_columns(prior.settlement_id)
         .where(
-            FinanceAdvanceCorrection.advance_id == FinanceAdvance.id,
-            FinanceAdvanceCorrection.confirmed_at >= settlement.confirmed_at,
+            FinanceSettlement.original_transaction_date.is_not(None),
+            (prior.effective_cash_paid != prior.cash_paid)
+            | (prior.effective_forgiven != prior.forgiven),
         )
         .exists()
+    )
+    advance_corrections_after_receipt = select(FinanceAdvanceCorrection.id).where(
+        FinanceAdvanceCorrection.advance_id == FinanceAdvance.id,
+        FinanceAdvanceCorrection.confirmed_at >= settlement.confirmed_at,
+    )
+    restated_advance_date_after_receipt = advance_corrections_after_receipt.where(
+        FinanceAdvanceCorrection.plan["before"]["transactionDate"].astext
+        != FinanceAdvanceCorrection.plan["after"]["transactionDate"].astext,
+    ).exists()
+    preserve_original_remaining = (
+        restated_attribution_through_receipt
+        | restated_settlement_date_through_receipt
+        | restated_advance_date_after_receipt
     )
     credit = FinanceCreditApplicationAllocation
     credit_through_receipt = (
@@ -565,9 +579,9 @@ async def inspect_settlement(
         if settlement.reason is not None
         else case(
             (
-                corrected_after_receipt
+                advance_corrections_after_receipt.exists()
                 | restated_credit_through_receipt
-                | restated_attribution_through_receipt
+                | preserve_original_remaining
                 | (settlement.original_participant_id is not None),
                 remaining_through_receipt,
             )
@@ -580,7 +594,7 @@ async def inspect_settlement(
                 FinanceObligation,
                 FinanceAdvance,
                 remaining_projection,
-                restated_attribution_through_receipt,
+                preserve_original_remaining,
             )
             .join(
                 FinanceObligation, FinanceObligation.id == FinanceSettlementAllocation.obligation_id
@@ -695,6 +709,7 @@ async def inspect_settlement(
             originalParticipantId=settlement.original_participant_id,
             receivingAccountId=settlement.receiving_account_id,
             transactionDate=settlement.transaction_date,
+            originalTransactionDate=settlement.original_transaction_date,
             amount=_money(settlement.amount, settlement.currency),
             forgivenessAmount=_money(forgiven, settlement.currency),
             effectiveCashAmount=_money(settlement.effective_cash_amount, settlement.currency)
@@ -720,6 +735,7 @@ async def inspect_settlement(
             participantId=settlement.participant_id,
             originalParticipantId=settlement.original_participant_id,
             transactionDate=settlement.transaction_date,
+            originalTransactionDate=settlement.original_transaction_date,
             amount=_money(settlement.amount, settlement.currency),
             effectiveForgivenessAmount=effective_forgiveness,
             reason=settlement.reason,
@@ -756,6 +772,7 @@ async def inspect_settlement(
         originalParticipantId=settlement.original_participant_id,
         receivingAccountId=settlement.receiving_account_id,
         transactionDate=settlement.transaction_date,
+        originalTransactionDate=settlement.original_transaction_date,
         amount=_money(settlement.amount, settlement.currency),
         note=settlement.note,
         confirmedAt=settlement.confirmed_at,
@@ -778,7 +795,7 @@ async def inspect_settlement(
                 and allocation.effective_cash_paid != allocation.cash_paid
                 else None,
                 originalRemainingAfter=_money(allocation.remaining_after, settlement.currency)
-                if attribution_restated and remaining != allocation.remaining_after
+                if retain_original and remaining != allocation.remaining_after
                 else None,
                 remainingAfter=_money(
                     remaining
@@ -792,7 +809,7 @@ async def inspect_settlement(
                     settlement.currency,
                 ),
             )
-            for allocation, obligation, advance, remaining, attribution_restated in rows
+            for allocation, obligation, advance, remaining, retain_original in rows
         ],
     )
     scope = (

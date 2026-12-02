@@ -845,7 +845,7 @@ class AdvanceCorrectionRejectedOutcome(_Evidence):
 
 
 class _AdvanceCorrectionReceipt(_ReceiptMetadata):
-    command_version: Literal["1", "2"] = Field(alias="commandVersion")
+    command_version: Literal["1", "2", "3"] = Field(alias="commandVersion")
     operation: Literal["createFinanceAdvanceCorrection"]
     target_ledger_id: UUID = Field(alias="targetLedgerId")
 
@@ -866,13 +866,13 @@ class AdvanceCorrectionSubmissionReceipt(_AdvanceCorrectionReceipt):
 
 
 class AdvanceCorrectionSubmissionUnfinished(_UnfinishedMetadata):
-    command_version: Literal["1", "2"] = Field(alias="commandVersion")
+    command_version: Literal["1", "2", "3"] = Field(alias="commandVersion")
     operation: Literal["createFinanceAdvanceCorrection"]
     target_ledger_id: UUID = Field(alias="targetLedgerId")
 
 
 class AdvanceCorrectionCommandValidationRejection(_CommandValidationRejectionMetadata):
-    command_version: Literal["1", "2"] = Field(alias="commandVersion")
+    command_version: Literal["1", "2", "3"] = Field(alias="commandVersion")
     operation: Literal["createFinanceAdvanceCorrection"]
     target_ledger_id: UUID = Field(alias="targetLedgerId")
 
@@ -965,7 +965,7 @@ class SettlementCorrectionRejectedOutcome(_Evidence):
 
 
 class _SettlementCorrectionReceipt(_ReceiptMetadata):
-    command_version: Literal["1", "2", "3", "4"] = Field(alias="commandVersion")
+    command_version: Literal["1", "2", "3", "4", "5"] = Field(alias="commandVersion")
     operation: Literal["createFinanceSettlementCorrection"]
     target_ledger_id: UUID = Field(alias="targetLedgerId")
 
@@ -986,13 +986,13 @@ class SettlementCorrectionSubmissionReceipt(_SettlementCorrectionReceipt):
 
 
 class SettlementCorrectionSubmissionUnfinished(_UnfinishedMetadata):
-    command_version: Literal["1", "2", "3", "4"] = Field(alias="commandVersion")
+    command_version: Literal["1", "2", "3", "4", "5"] = Field(alias="commandVersion")
     operation: Literal["createFinanceSettlementCorrection"]
     target_ledger_id: UUID = Field(alias="targetLedgerId")
 
 
 class SettlementCorrectionCommandValidationRejection(_CommandValidationRejectionMetadata):
-    command_version: Literal["1", "2", "3", "4"] = Field(alias="commandVersion")
+    command_version: Literal["1", "2", "3", "4", "5"] = Field(alias="commandVersion")
     operation: Literal["createFinanceSettlementCorrection"]
     target_ledger_id: UUID = Field(alias="targetLedgerId")
 
