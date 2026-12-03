@@ -55,6 +55,7 @@ class FinanceAdvance(Base):
     transaction_date: Mapped[date] = mapped_column(Date)
     original_transaction_date: Mapped[date | None] = mapped_column(Date)
     note: Mapped[str | None] = mapped_column(Text)
+    cancelled: Mapped[bool] = mapped_column(server_default=text("false"))
     owner_share: Mapped[Decimal] = mapped_column(Numeric(), server_default=text("0"))
     command_version: Mapped[str] = mapped_column(Text, server_default=text("'1'"))
     confirmed_at: Mapped[datetime] = mapped_column(

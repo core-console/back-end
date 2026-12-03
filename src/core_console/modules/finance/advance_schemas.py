@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Self
+from typing import Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -161,6 +161,7 @@ class _AdvanceSource(_Projection):
     confirmed_at: datetime = Field(alias="confirmedAt")
     amount: MoneyResponse
     owner_share: MoneyResponse = Field(alias="ownerShare")
+    cancelled: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
     has_confirmed_allocations: bool = Field(
         default=False, alias="hasConfirmedAllocations", exclude_if=lambda value: not value
     )

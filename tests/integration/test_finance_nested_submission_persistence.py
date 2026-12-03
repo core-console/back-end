@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -12,9 +13,7 @@ from sqlalchemy import Connection, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from core_console.modules.finance.models import FinanceLedger
-from core_console.modules.finance.money import Money
-from core_console.modules.finance.service import create_finance_account
+from core_console.modules.finance.models import FinanceAccount, FinanceLedger
 from core_console.modules.finance.submission_models import FinanceSubmission
 from core_console.modules.users.models import User
 from integration.finance_submission_helpers import submission_headers
@@ -170,17 +169,20 @@ async def test_additive_migration_preserves_old_receipts_positions_and_nested_en
         receipt = ledger.json()
         ledger_id = UUID(receipt["outcome"]["resource"]["id"])
     await _migrate(postgres_engine, revision="20261003_01", downgrade=True)
-    account = await create_finance_account(
-        postgres_session,
-        owner_id=actor.id,
-        ledger_id=ledger_id,
-        name="Historical",
-        nature="liability",
-        currency="USD",
-        opening_balance=Money.parse(amount="-123456789012345678901234567890.01", currency="USD"),
-        tracking_start_date=date(2026, 1, 1),
+    # Seed the historical schema without today's balance projection.
+    historical_id = uuid4()
+    postgres_session.add(
+        FinanceAccount(
+            id=historical_id,
+            ledger_id=ledger_id,
+            name="Historical",
+            name_key="historical",
+            nature="liability",
+            currency="USD",
+            opening_balance=Decimal("-123456789012345678901234567890.01"),
+            tracking_start_date=date(2026, 1, 1),
+        )
     )
-    historical_id = account.account.id
     # Keep both terminal and unfinished Ledger evidence while expanding constraints.
     unfinished = FinanceSubmission(
         local_user_id=actor.id,
@@ -218,7 +220,7 @@ async def test_additive_migration_preserves_old_receipts_positions_and_nested_en
     async with postgres_engine.connect() as connection:
         assert (
             await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            == "20261201_01"
+            == "20261203_01"
         )
     async with finance_client(database_url=postgres_database_url, actor=actor) as client:
         assert (

@@ -17,6 +17,7 @@ from starlette.datastructures import Headers
 
 from core_console.modules.finance.advance_correction_schemas import (
     AdvanceAttributionCorrectionCommandV2,
+    AdvanceCancellationCommandV4,
     AdvanceCorrectionCommandV1,
     AdvanceDateCorrectionCommandV3,
 )
@@ -313,7 +314,7 @@ async def _submit_create(
         )
         or (version in ("3", "4", "5", "6", "7", "8") and operation == "createFinanceSettlement")
         or (version in ("3", "4", "5") and operation == "createFinanceSettlementCorrection")
-        or (version == "3" and operation == "createFinanceAdvanceCorrection")
+        or (version in ("3", "4") and operation == "createFinanceAdvanceCorrection")
     ):
         raise submission_problem(
             422, "finance_command_version_unsupported", "Command version is not supported."
@@ -332,6 +333,7 @@ async def _submit_create(
             | type[AdjustmentCommandV1]
             | type[AdvanceCorrectionCommandV1]
             | type[AdvanceDateCorrectionCommandV3]
+            | type[AdvanceCancellationCommandV4]
             | type[SettlementCorrectionCommandV1]
             | type[SettlementAccountCorrectionCommandV4]
             | type[SettlementDateCorrectionCommandV5]
@@ -345,7 +347,9 @@ async def _submit_create(
             if version == "1"
             else AdvanceAttributionCorrectionCommandV2
             if version == "2"
-            else AdvanceDateCorrectionCommandV3,
+            else AdvanceDateCorrectionCommandV3
+            if version == "3"
+            else AdvanceCancellationCommandV4,
             "createFinanceSettlementCorrection": SettlementCorrectionCommandV1
             if version == "1"
             else SettlementCorrectionCommandV2
@@ -493,6 +497,7 @@ async def _submit_create(
                 AdjustmentCommandV1,
                 AdvanceCorrectionCommandV1,
                 AdvanceDateCorrectionCommandV3,
+                AdvanceCancellationCommandV4,
                 SettlementCorrectionCommandV1,
                 SettlementAccountCorrectionCommandV4,
                 SettlementDateCorrectionCommandV5,
@@ -588,7 +593,14 @@ async def _submit_create(
                     session, owner_id=owner_id, ledger_id=target_ledger_id, command=body
                 )
                 resource_type = "settlementCorrection"
-            elif isinstance(body, (AdvanceCorrectionCommandV1, AdvanceDateCorrectionCommandV3)):
+            elif isinstance(
+                body,
+                (
+                    AdvanceCorrectionCommandV1,
+                    AdvanceDateCorrectionCommandV3,
+                    AdvanceCancellationCommandV4,
+                ),
+            ):
                 assert target_ledger_id is not None
                 resource_id = await execute_create_advance_correction(
                     session, owner_id=owner_id, ledger_id=target_ledger_id, command=body

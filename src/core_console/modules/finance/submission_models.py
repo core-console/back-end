@@ -466,6 +466,7 @@ COMMAND_CHECK = (
     " OR (command_version = '4' AND finance_settlement_account_command_valid(canonical_command))"
     " OR (command_version = '5' AND finance_settlement_date_command_valid(canonical_command))"
     " OR (command_version = '3' AND finance_advance_date_command_valid(canonical_command))"
+    " OR (command_version = '4' AND finance_advance_cancellation_valid(canonical_command))"
 )
 OUTCOME_CHECK = (
     "("

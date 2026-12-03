@@ -318,6 +318,13 @@ class FinanceTransaction(Base):
             "ledger_id",
             name="uq_finance_transactions_id_ledger_id",
         ),
+        ForeignKeyConstraint(
+            ["cancelled_by_advance_correction_id", "ledger_id"],
+            ["finance_advance_corrections.id", "finance_advance_corrections.ledger_id"],
+            name="fk_finance_transactions_advance_cancellation",
+            deferrable=True,
+            initially="DEFERRED",
+        ),
         Index(
             "ix_finance_transactions_ledger_date_id",
             "ledger_id",
@@ -340,6 +347,9 @@ class FinanceTransaction(Base):
         nullable=False,
     )
     kind: Mapped[str] = mapped_column(Text, nullable=False)
+    cancelled_by_advance_correction_id: Mapped[UUID | None] = mapped_column(
+        PostgreSQLUUID(as_uuid=True)
+    )
     transaction_date: Mapped[date] = mapped_column(Date, nullable=False)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

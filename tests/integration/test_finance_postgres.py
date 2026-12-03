@@ -2258,6 +2258,7 @@ async def test_migration_adds_atomic_transaction_movement_and_allocation_integri
     assert schema["transaction_columns"] == {
         "id",
         "ledger_id",
+        "cancelled_by_advance_correction_id",
         "kind",
         "transaction_date",
         "note",

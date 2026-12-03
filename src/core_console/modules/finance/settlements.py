@@ -552,6 +552,7 @@ async def inspect_settlement(
         restated_attribution_through_receipt
         | restated_settlement_date_through_receipt
         | restated_advance_date_after_receipt
+        | FinanceAdvance.cancelled
     )
     credit = FinanceCreditApplicationAllocation
     credit_through_receipt = (

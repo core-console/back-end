@@ -120,6 +120,7 @@ async def read_finance_overview(
         )
         .where(
             FinanceTransaction.ledger_id == ledger.id,
+            FinanceTransaction.cancelled_by_advance_correction_id.is_(None),
             FinanceTransaction.transaction_date >= month_start,
             FinanceTransaction.transaction_date <= month_end,
         )

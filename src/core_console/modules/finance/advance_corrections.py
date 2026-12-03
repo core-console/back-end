@@ -6,7 +6,7 @@ from hashlib import sha256
 from typing import Literal, cast
 from uuid import UUID, uuid5
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -16,6 +16,8 @@ from core_console.modules.finance.advance_correction_models import (
 )
 from core_console.modules.finance.advance_correction_schemas import (
     AdvanceAttributionCorrectionDraft,
+    AdvanceCancellationCommandV4,
+    AdvanceCancellationDraft,
     AdvanceCorrectionCommandV1,
     AdvanceCorrectionDraftV1,
     AdvanceCorrectionPreview,
@@ -30,6 +32,7 @@ from core_console.modules.finance.advance_correction_schemas import (
     CorrectionMovement,
     CorrectionParticipantPosition,
     CorrectionReturnedCreditOrigin,
+    PreservedSurplusIncome,
     ReceiptCreditApplication,
 )
 from core_console.modules.finance.advance_models import (
@@ -67,6 +70,7 @@ from core_console.modules.finance.settlement_models import (
     FinanceCreditOrigin,
     FinanceSettlement,
     FinanceSettlementAllocation,
+    FinanceSettlementIncome,
 )
 
 
@@ -223,11 +227,12 @@ async def preview_advance_correction(
     *,
     owner_id: UUID,
     ledger_id: UUID,
-    draft: AdvanceCorrectionDraftV1 | AdvanceDateCorrectionDraft,
+    draft: AdvanceCorrectionDraftV1 | AdvanceDateCorrectionDraft | AdvanceCancellationDraft,
     lock: bool = False,
 ) -> AdvanceCorrectionPreview:
     await require_advance_ledger(session, owner_id, ledger_id)
     date_intent = draft if isinstance(draft, AdvanceDateCorrectionDraft) else None
+    cancel_intent = draft if isinstance(draft, AdvanceCancellationDraft) else None
     source = await _source(session, ledger_id, draft.advance_id)
     obligations = await _obligations(session, source.id)
     obligation_ids = [o.id for o in obligations]
@@ -267,6 +272,10 @@ async def preview_advance_correction(
             select(FinanceAdvance.id).where(FinanceAdvance.id == source.id).with_for_update()
         )
         settlement_ids = {settlement.id for _, settlement, _ in allocation_rows}
+        if cancel_intent:
+            settlement_ids.update(
+                origin.settlement_id for _, _, origin in allocation_rows if origin is not None
+            )
         for settlement_id in sorted(settlement_ids):
             await session.scalar(
                 select(FinanceSettlement.id)
@@ -297,6 +306,12 @@ async def preview_advance_correction(
                 "finance_advance_correction_preview_stale",
                 "Advance changed. Refresh the complete preview.",
             )
+    if source.cancelled:
+        raise _problem(
+            409,
+            "finance_advance_correction_ineligible",
+            "This Advance is already cancelled.",
+        )
     attribution = (
         draft.debtor_attribution if isinstance(draft, AdvanceAttributionCorrectionDraft) else None
     )
@@ -331,16 +346,30 @@ async def preview_advance_correction(
                 "note": source.note,
             }
         )
-    date_changed = draft.transaction_date != source.transaction_date
+    if isinstance(draft, AdvanceCancellationDraft):
+        funding_account_id = source.funding_account_id
+        transaction_date = source.transaction_date
+        amount = owner_share = Decimal(0)
+        currency = before.amount.currency
+        shares: dict[UUID, Decimal] = {}
+        note = source.note
+    else:
+        funding_account_id = draft.funding_account_id
+        transaction_date = draft.transaction_date
+        amount = Decimal(draft.amount.amount)
+        owner_share = Decimal(draft.owner_share.amount)
+        currency = draft.amount.currency
+        shares = {s.participant_id: Decimal(s.amount.amount) for s in draft.participant_shares}
+        note = draft.note
+    date_changed = transaction_date != source.transaction_date
     before_obligations = (
         before.obligations if isinstance(before, SharedAdvanceResponse) else [before.obligation]
     )
-    shares = {s.participant_id: Decimal(s.amount.amount) for s in draft.participant_shares}
     unchanged_facts = (
-        draft.funding_account_id == source.funding_account_id
-        and Decimal(draft.amount.amount) == Decimal(before.amount.amount)
-        and Decimal(draft.owner_share.amount) == source.owner_share
-        and draft.note == source.note
+        funding_account_id == source.funding_account_id
+        and amount == Decimal(before.amount.amount)
+        and owner_share == source.owner_share
+        and note == source.note
         and shares == {o.participant_id: o.principal for o in obligations if o.principal > 0}
     )
     if (
@@ -348,10 +377,7 @@ async def preview_advance_correction(
         and not attribution
         and (
             (date_changed and not unchanged_facts)
-            or any(
-                s.participant_id not in {o.participant_id for o in obligations}
-                for s in draft.participant_shares
-            )
+            or any(id not in {o.participant_id for o in obligations} for id in shares)
         )
     ):
         raise _problem(
@@ -360,8 +386,7 @@ async def preview_advance_correction(
             "Correct the date separately after settlement. "
             "New debtors require an attribution Correction.",
         )
-    currency = before.amount.currency
-    if draft.amount.currency != currency:
+    if currency != before.amount.currency:
         raise _problem(422, "validation_error", "A Correction cannot change the Advance currency.")
     balances = {}
     for id in sorted(account_ids):
@@ -369,13 +394,13 @@ async def preview_advance_correction(
         if balance is None:
             raise _problem(404, "finance_account_not_found", "Correction Account was not found.")
         balances[id] = balance
-    await require_unmanaged_accounts(session, [draft.funding_account_id])
-    funding = balances[draft.funding_account_id].account
-    if funding.currency != currency or draft.transaction_date < funding.tracking_start_date:
+    await require_unmanaged_accounts(session, [funding_account_id])
+    funding = balances[funding_account_id].account
+    if funding.currency != currency or transaction_date < funding.tracking_start_date:
         raise _problem(
             422, "validation_error", "Funding currency/date is invalid for the corrected Account."
         )
-    if funding.status != "active" and not attribution:
+    if funding.status != "active" and not (attribution or cancel_intent):
         raise _problem(409, "finance_account_archived", "Corrected funding Account is archived.")
     participants = (
         await session.scalars(
@@ -395,7 +420,7 @@ async def preview_advance_correction(
     old_participants = {o.participant_id for o in obligations}
     if any(
         p.status != "active"
-        and p.id in {s.participant_id for s in draft.participant_shares}
+        and p.id in shares
         and p.id not in {o.participant_id for o in obligations if o.principal > 0}
         for p in participants
     ):
@@ -424,11 +449,11 @@ async def preview_advance_correction(
             or changes.keys() != {original, corrected}
             or changes[original] >= 0
             or changes[corrected] != subtract(Decimal(0), changes[original])
-            or draft.funding_account_id != source.funding_account_id
-            or Decimal(draft.amount.amount) != Decimal(before.amount.amount)
-            or Decimal(draft.owner_share.amount) != source.owner_share
-            or draft.transaction_date != source.transaction_date
-            or draft.note != source.note
+            or funding_account_id != source.funding_account_id
+            or amount != Decimal(before.amount.amount)
+            or owner_share != source.owner_share
+            or transaction_date != source.transaction_date
+            or note != source.note
         ):
             raise _problem(
                 409,
@@ -449,12 +474,12 @@ async def preview_advance_correction(
     )
     if (
         returns_by_origin
-        and draft.funding_account_id != source.funding_account_id
+        and funding_account_id != source.funding_account_id
         and (
-            Decimal(draft.amount.amount) != Decimal(before.amount.amount)
-            or Decimal(draft.owner_share.amount) != source.owner_share
+            amount != Decimal(before.amount.amount)
+            or owner_share != source.owner_share
             or shares != {o.participant_id: o.principal for o in obligations if o.principal > 0}
-            or draft.note != source.note
+            or note != source.note
         )
     ):
         raise _problem(
@@ -467,7 +492,7 @@ async def preview_advance_correction(
         origin.settlement_id: origin
         for participant_id in sorted(
             participant_ids
-            if date_changed or attribution or application_rows or returns_by_origin
+            if cancel_intent or date_changed or attribution or application_rows or returns_by_origin
             else ()
         )
         for origin in await _credit_origins(session, ledger_id, participant_id)
@@ -504,7 +529,7 @@ async def preview_advance_correction(
             if forgiveness.effective_forgiven is not None
             else forgiveness.forgiven
         )
-        invalid = date_changed and draft.transaction_date > settlement.transaction_date
+        invalid = date_changed and transaction_date > settlement.transaction_date
         reduction = forgiven if invalid else min(excess_resolution[id], forgiven)
         if reduction <= 0:
             continue
@@ -525,6 +550,37 @@ async def preview_advance_correction(
                 forgivenAfter=_money(subtract(forgiven, reduction), currency),
             )
         )
+    surplus_by_receipt: dict[UUID, PreservedSurplusIncome] = {}
+    if cancel_intent:
+        income_rows = (
+            await session.execute(
+                select(FinanceSettlementIncome, FinanceTransaction)
+                .join(
+                    FinanceTransaction,
+                    FinanceTransaction.id == FinanceSettlementIncome.transaction_id,
+                )
+                .where(
+                    FinanceSettlementIncome.settlement_id.in_(
+                        {settlement.id for _, settlement, _ in settlement_rows}
+                    )
+                )
+            )
+        ).all()
+        for income, transaction in income_rows:
+            category_ids = await session.scalars(
+                select(FinanceCategoryAllocation.category_id)
+                .where(
+                    FinanceCategoryAllocation.transaction_id == transaction.id,
+                    FinanceCategoryAllocation.category_id.is_not(None),
+                )
+                .order_by(FinanceCategoryAllocation.category_id)
+            )
+            surplus_by_receipt[income.settlement_id] = PreservedSurplusIncome(
+                transactionId=transaction.id,
+                transactionDate=transaction.transaction_date,
+                amount=_money(income.amount, currency),
+                categoryIds=[category for category in category_ids if category is not None],
+            )
     credit_after: dict[UUID, Decimal] = {}
     releases: list[CorrectionCashRelease] = []
     applications: list[CorrectionCreditApplication] = []
@@ -535,7 +591,7 @@ async def preview_advance_correction(
     ):
         id = allocation.obligation_id
         receivable = previous[id].receivable_account_id
-        invalid = date_changed and draft.transaction_date > settlement.transaction_date
+        invalid = date_changed and transaction_date > settlement.transaction_date
         if isinstance(allocation, FinanceCreditApplicationAllocation):
             assert origin is not None
             receipt = origins[origin.settlement_id]
@@ -587,6 +643,7 @@ async def preview_advance_correction(
             origin is not None
             and not date_changed
             and not attribution
+            and not cancel_intent
             and settlement.id not in credit_after
             and settlement.id not in returns_by_origin
             and await session.scalar(
@@ -635,7 +692,11 @@ async def preview_advance_correction(
                     else settlement.amount,
                     currency,
                 ),
-                payerParticipantId=settlement.participant_id if attribution else None,
+                payerParticipantId=settlement.participant_id
+                if attribution or cancel_intent
+                else None,
+                receivingAccountId=settlement.receiving_account_id if cancel_intent else None,
+                preservedSurplusIncome=surplus_by_receipt.get(settlement.id),
                 obligationId=allocation.obligation_id,
                 position=allocation.position,
                 cashBefore=_money(cash, currency),
@@ -662,7 +723,7 @@ async def preview_advance_correction(
                 ledgerId=ledger_id,
                 advanceId=source.id,
                 participantId=id,
-                sourceDate=draft.transaction_date,
+                sourceDate=transaction_date,
                 receivableAccountId=old.receivable_account_id
                 if old
                 else uuid5(source.id, f"receivable:{id}"),
@@ -686,11 +747,11 @@ async def preview_advance_correction(
             CorrectionFinancialEffect(
                 transactionId=id,
                 kind="internalTransfer",
-                transactionDate=draft.transaction_date,
-                note=draft.note,
+                transactionDate=transaction_date,
+                note=note,
                 movements=[
                     CorrectionMovement(
-                        accountId=draft.funding_account_id,
+                        accountId=funding_account_id,
                         amount=_money(
                             subtract(Decimal(0), delta) if funding.nature == "asset" else delta,
                             currency,
@@ -704,18 +765,17 @@ async def preview_advance_correction(
                 ownerExpense=_money(Decimal(0), currency),
             )
         )
-    owner_share = Decimal(draft.owner_share.amount)
     if owner_share > 0:
         id = source.transaction_id if not effects_after else uuid5(source.id, "owner-expense")
         effects_after.append(
             CorrectionFinancialEffect(
                 transactionId=id,
                 kind="expense",
-                transactionDate=draft.transaction_date,
-                note=draft.note,
+                transactionDate=transaction_date,
+                note=note,
                 movements=[
                     CorrectionMovement(
-                        accountId=draft.funding_account_id,
+                        accountId=funding_account_id,
                         amount=_money(
                             subtract(Decimal(0), owner_share)
                             if funding.nature == "asset"
@@ -731,15 +791,16 @@ async def preview_advance_correction(
     after = SharedAdvanceResponse(
         id=source.id,
         ledgerId=ledger_id,
-        fundingAccountId=draft.funding_account_id,
-        transactionDate=draft.transaction_date,
+        fundingAccountId=funding_account_id,
+        transactionDate=transaction_date,
         originalTransactionDate=source.original_transaction_date
         or (source.transaction_date if date_changed else None),
-        note=draft.note,
+        note=note,
         confirmedAt=source.confirmed_at,
-        amount=_money(Decimal(draft.amount.amount), currency),
+        amount=_money(amount, currency),
         ownerShare=_money(owner_share, currency),
         hasConfirmedAllocations=before.has_confirmed_allocations,
+        cancelled=True if cancel_intent is not None else None,
         obligations=projected,
         transactionIds=sorted(e.transaction_id for e in effects_after),
     )
@@ -789,7 +850,7 @@ async def preview_advance_correction(
             )
         )
     positions = []
-    if date_changed or attribution or applications or returns_by_origin:
+    if cancel_intent or date_changed or attribution or applications or returns_by_origin:
         for obligation in projected:
             participant_id = obligation.participant_id
             debt = Decimal(0)
@@ -827,7 +888,7 @@ async def preview_advance_correction(
     returned_origins: list[CorrectionReturnedCreditOrigin] = []
     applied_origins: list[CorrectionReturnedCreditOrigin] = []
     origin_ids = set(returns_by_origin)
-    if date_changed or attribution:
+    if cancel_intent or date_changed or attribution:
         origin_ids.update(
             a.origin.settlement_id for a in applications if Decimal(a.restored.amount)
         )
@@ -896,10 +957,25 @@ async def preview_advance_correction(
                     returns=returns,
                 )
             )
+    if cancel_intent:
+        effects_by_account = {effect.account_id: effect for effect in account_effects}
+        if any(
+            Decimal(effects_by_account[o.receivable_account_id].balance_after.amount) != 0
+            for o in projected
+        ) or any(
+            id in balances and balances[id].current_balance != Decimal(origin.available.amount)
+            for origin in origins.values()
+            if (id := origin.liability_account_id) in deltas
+        ):
+            raise _problem(
+                409,
+                "finance_advance_correction_ineligible",
+                "The cancellation cannot reconcile the affected receivable or Credit Account.",
+            )
     data = {
         "advanceId": source.id,
         "reason": draft.reason,
-        "fundingChanged": source.funding_account_id != draft.funding_account_id
+        "fundingChanged": source.funding_account_id != funding_account_id
         or before.amount != after.amount,
         "before": before,
         "after": after,
@@ -915,11 +991,15 @@ async def preview_advance_correction(
     }
     if attribution:
         data["debtorAttribution"] = attribution
-    intent = (
-        AdvanceCorrectionDraftV1.canonical(draft)
-        if date_intent is None
-        else {key: value for key, value in date_intent.canonical().items() if key != "previewToken"}
-    )
+    if distinct_intent := cancel_intent or date_intent:
+        intent = {
+            key: value
+            for key, value in distinct_intent.canonical().items()
+            if key != "previewToken"
+        }
+    else:
+        assert isinstance(draft, AdvanceCorrectionDraftV1)
+        intent = AdvanceCorrectionDraftV1.canonical(draft)
     if attribution:
         intent["debtorAttribution"] = attribution.model_dump(mode="json", by_alias=True)
     state = {
@@ -977,7 +1057,9 @@ async def execute_create_advance_correction(
     *,
     owner_id: UUID,
     ledger_id: UUID,
-    command: AdvanceCorrectionCommandV1 | AdvanceDateCorrectionCommandV3,
+    command: AdvanceCorrectionCommandV1
+    | AdvanceDateCorrectionCommandV3
+    | AdvanceCancellationCommandV4,
 ) -> UUID:
     plan = await preview_advance_correction(
         session, owner_id=owner_id, ledger_id=ledger_id, draft=command, lock=True
@@ -1027,66 +1109,6 @@ async def execute_create_advance_correction(
                 if plan.before.has_confirmed_allocations
                 else o.source_date
             )
-    ids = [e.transaction_id for e in plan.financial_effects_before]
-    await session.execute(
-        delete(FinanceAdvanceTransaction).where(FinanceAdvanceTransaction.advance_id == source.id)
-    )
-    await session.execute(
-        delete(FinanceCategoryAllocation).where(FinanceCategoryAllocation.transaction_id.in_(ids))
-    )
-    await session.execute(
-        delete(FinanceAccountMovement).where(FinanceAccountMovement.transaction_id.in_(ids))
-    )
-    await session.execute(
-        delete(FinanceTransaction).where(
-            FinanceTransaction.id.in_(ids), FinanceTransaction.id != source.transaction_id
-        )
-    )
-    source.funding_account_id = plan.after.funding_account_id
-    if (
-        source.original_transaction_date is None
-        and source.transaction_date != plan.after.transaction_date
-    ):
-        source.original_transaction_date = source.transaction_date
-    source.transaction_date = plan.after.transaction_date
-    source.note = plan.after.note
-    source.owner_share = Decimal(plan.after.owner_share.amount)
-    source.command_version = "2"
-    for e in plan.financial_effects_after:
-        tx = await session.get(FinanceTransaction, e.transaction_id)
-        if tx is None:
-            tx = FinanceTransaction(id=e.transaction_id, ledger_id=ledger_id)
-            session.add(tx)
-        tx.kind = "internal_transfer" if e.kind == "internalTransfer" else e.kind
-        tx.transaction_date = plan.after.transaction_date
-        tx.note = e.note
-        await session.flush()
-        session.add(
-            FinanceAdvanceTransaction(
-                transaction_id=e.transaction_id, ledger_id=ledger_id, advance_id=source.id
-            )
-        )
-        for m in e.movements:
-            session.add(
-                FinanceAccountMovement(
-                    transaction_id=e.transaction_id,
-                    ledger_id=ledger_id,
-                    account_id=m.account_id,
-                    amount=Decimal(m.amount.amount),
-                    currency=m.amount.currency,
-                    role=m.role,
-                )
-            )
-        if e.kind == "expense":
-            session.add(
-                FinanceCategoryAllocation(
-                    transaction_id=e.transaction_id,
-                    ledger_id=ledger_id,
-                    category_id=None,
-                    amount=Decimal(e.owner_expense.amount),
-                    currency=e.owner_expense.currency,
-                )
-            )
     revision = await session.scalar(
         select(func.coalesce(func.max(FinanceAdvanceCorrection.revision), 0)).where(
             FinanceAdvanceCorrection.advance_id == source.id
@@ -1101,6 +1123,79 @@ async def execute_create_advance_correction(
     )
     session.add(record)
     await session.flush()
+    ids = [e.transaction_id for e in plan.financial_effects_before]
+    if plan.after.cancelled:
+        source.cancelled = True
+        source.owner_share = Decimal(0)
+        await session.execute(
+            update(FinanceTransaction)
+            .where(FinanceTransaction.id.in_(ids))
+            .values(cancelled_by_advance_correction_id=record.id)
+        )
+    else:
+        await session.execute(
+            delete(FinanceAdvanceTransaction).where(
+                FinanceAdvanceTransaction.advance_id == source.id
+            )
+        )
+        await session.execute(
+            delete(FinanceCategoryAllocation).where(
+                FinanceCategoryAllocation.transaction_id.in_(ids)
+            )
+        )
+        await session.execute(
+            delete(FinanceAccountMovement).where(FinanceAccountMovement.transaction_id.in_(ids))
+        )
+        await session.execute(
+            delete(FinanceTransaction).where(
+                FinanceTransaction.id.in_(ids), FinanceTransaction.id != source.transaction_id
+            )
+        )
+        source.funding_account_id = plan.after.funding_account_id
+        if (
+            source.original_transaction_date is None
+            and source.transaction_date != plan.after.transaction_date
+        ):
+            source.original_transaction_date = source.transaction_date
+        source.transaction_date = plan.after.transaction_date
+        source.note = plan.after.note
+        source.owner_share = Decimal(plan.after.owner_share.amount)
+        source.command_version = "2"
+        for e in plan.financial_effects_after:
+            tx = await session.get(FinanceTransaction, e.transaction_id)
+            if tx is None:
+                tx = FinanceTransaction(id=e.transaction_id, ledger_id=ledger_id)
+                session.add(tx)
+            tx.kind = "internal_transfer" if e.kind == "internalTransfer" else e.kind
+            tx.transaction_date = plan.after.transaction_date
+            tx.note = e.note
+            await session.flush()
+            session.add(
+                FinanceAdvanceTransaction(
+                    transaction_id=e.transaction_id, ledger_id=ledger_id, advance_id=source.id
+                )
+            )
+            for m in e.movements:
+                session.add(
+                    FinanceAccountMovement(
+                        transaction_id=e.transaction_id,
+                        ledger_id=ledger_id,
+                        account_id=m.account_id,
+                        amount=Decimal(m.amount.amount),
+                        currency=m.amount.currency,
+                        role=m.role,
+                    )
+                )
+            if e.kind == "expense":
+                session.add(
+                    FinanceCategoryAllocation(
+                        transaction_id=e.transaction_id,
+                        ledger_id=ledger_id,
+                        category_id=None,
+                        amount=Decimal(e.owner_expense.amount),
+                        currency=e.owner_expense.currency,
+                    )
+                )
     for restatement in plan.forgiveness_restatements:
         allocation = await session.get(
             FinanceSettlementAllocation, (restatement.settlement_id, restatement.position)
@@ -1115,11 +1210,18 @@ async def execute_create_advance_correction(
             # The correction plan retains the original Expense ID.
             allocation.transaction_id = None
             await session.flush()
-            await session.execute(
-                delete(FinanceTransaction).where(
-                    FinanceTransaction.id == restatement.expense_transaction_id
+            if plan.after.cancelled:
+                await session.execute(
+                    update(FinanceTransaction)
+                    .where(FinanceTransaction.id == restatement.expense_transaction_id)
+                    .values(cancelled_by_advance_correction_id=record.id)
                 )
-            )
+            else:
+                await session.execute(
+                    delete(FinanceTransaction).where(
+                        FinanceTransaction.id == restatement.expense_transaction_id
+                    )
+                )
             continue
         movement = await session.scalar(
             select(FinanceAccountMovement).where(
@@ -1181,13 +1283,15 @@ async def execute_create_advance_correction(
         else:
             origin.effective_amount = Decimal(release.credit_after.amount)
         await session.flush()
+    await session.flush()
     effective = await inspect_advance(
         session, owner_id=owner_id, ledger_id=ledger_id, advance_id=source.id
     )
     if effective != plan.after:
         raise RuntimeError("Correction effects did not match the confirmed plan")
     if (
-        plan.before.transaction_date != plan.after.transaction_date
+        plan.after.cancelled
+        or plan.before.transaction_date != plan.after.transaction_date
         or plan.debtor_attribution
         or plan.credit_applications
         or plan.returned_credit_origins

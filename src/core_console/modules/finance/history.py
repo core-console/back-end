@@ -152,7 +152,10 @@ async def list_transaction_history(
         FinanceTransaction.id,
         FinanceTransaction.ledger_id,
         FinanceTransaction.transaction_date,
-    ).where(FinanceTransaction.ledger_id == ledger_id)
+    ).where(
+        FinanceTransaction.ledger_id == ledger_id,
+        FinanceTransaction.cancelled_by_advance_correction_id.is_(None),
+    )
     if query.from_date is not None:
         statement = statement.where(FinanceTransaction.transaction_date >= query.from_date)
     if query.to_date is not None:

@@ -77,7 +77,14 @@ def current_finance_account_balance_expression() -> ColumnElement[Decimal]:
 
     movement_total = (
         select(func.coalesce(func.sum(FinanceAccountMovement.amount), Decimal(0)))
-        .where(FinanceAccountMovement.account_id == FinanceAccount.id)
+        .join(
+            FinanceTransaction,
+            FinanceTransaction.id == FinanceAccountMovement.transaction_id,
+        )
+        .where(
+            FinanceAccountMovement.account_id == FinanceAccount.id,
+            FinanceTransaction.cancelled_by_advance_correction_id.is_(None),
+        )
         .correlate(FinanceAccount)
         .scalar_subquery()
     )
@@ -100,6 +107,7 @@ def _dated_balance_expression(
         .where(
             FinanceAccountMovement.account_id == FinanceAccount.id,
             FinanceTransaction.transaction_date <= transaction_date,
+            FinanceTransaction.cancelled_by_advance_correction_id.is_(None),
         )
         .correlate(FinanceAccount)
     )
@@ -404,6 +412,7 @@ async def get_finance_transaction_detail(
         .where(
             FinanceTransaction.id == transaction_id,
             FinanceTransaction.ledger_id == ledger_id,
+            FinanceTransaction.cancelled_by_advance_correction_id.is_(None),
         )
         .order_by(FinanceAccountMovement.role)
     )
@@ -489,6 +498,9 @@ async def get_earliest_finance_account_transaction_date(
             FinanceAccountMovement,
             FinanceAccountMovement.transaction_id == FinanceTransaction.id,
         )
-        .where(FinanceAccountMovement.account_id == account_id)
+        .where(
+            FinanceAccountMovement.account_id == account_id,
+            FinanceTransaction.cancelled_by_advance_correction_id.is_(None),
+        )
     )
     return cast(date | None, await session.scalar(statement))

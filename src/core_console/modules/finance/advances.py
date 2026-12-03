@@ -443,8 +443,9 @@ async def inspect_advance(
         "ownerShare": _money(advance.owner_share, obligation.currency),
         # Totals retain entries for confirmed Allocations with zero effective value.
         "hasConfirmedAllocations": bool(paid),
+        "cancelled": True if advance.cancelled else None,
     }
-    if advance.command_version == "1":
+    if advance.command_version == "1" and not advance.cancelled:
         return AdvanceResponse.model_validate(
             {
                 **source,
@@ -457,12 +458,16 @@ async def inspect_advance(
             }
         )
     transactions = (
-        await session.scalars(
-            select(FinanceAdvanceTransaction.transaction_id)
-            .where(FinanceAdvanceTransaction.advance_id == advance_id)
-            .order_by(FinanceAdvanceTransaction.transaction_id)
-        )
-    ).all()
+        ()
+        if advance.cancelled
+        else (
+            await session.scalars(
+                select(FinanceAdvanceTransaction.transaction_id)
+                .where(FinanceAdvanceTransaction.advance_id == advance_id)
+                .order_by(FinanceAdvanceTransaction.transaction_id)
+            )
+        ).all()
+    )
     return SharedAdvanceResponse.model_validate(
         {
             **source,

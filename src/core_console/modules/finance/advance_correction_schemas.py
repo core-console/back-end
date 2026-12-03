@@ -94,6 +94,29 @@ class AdvanceDateCorrectionCommandV3(AdvanceDateCorrectionDraft):
         return {**super().canonical(), "previewToken": self.preview_token}
 
 
+class AdvanceCancellationDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    advance_id: UUID = Field(alias="advanceId")
+    kind: Literal["cancel"]
+    reason: str = Field(strict=True, json_schema_extra={"maxLength": 500})
+
+    @field_validator("reason")
+    @classmethod
+    def meaningful_reason(cls, value: str) -> str:
+        return AdvanceCorrectionDraftV1.meaningful_reason(value)
+
+    def canonical(self) -> dict[str, object]:
+        return {"advanceId": str(self.advance_id), "kind": self.kind, "reason": self.reason}
+
+
+class AdvanceCancellationCommandV4(AdvanceCancellationDraft):
+    preview_token: str = Field(alias="previewToken", strict=True, pattern=r"^[0-9a-f]{64}$")
+
+    def canonical(self) -> dict[str, object]:
+        return {**super().canonical(), "previewToken": self.preview_token}
+
+
 class CorrectionMovement(_Projection):
     account_id: UUID = Field(alias="accountId")
     amount: MoneyResponse
@@ -116,6 +139,13 @@ class CorrectionAccountEffect(_Projection):
     balance_after: MoneyResponse = Field(alias="balanceAfter")
 
 
+class PreservedSurplusIncome(_Projection):
+    transaction_id: UUID = Field(alias="transactionId")
+    transaction_date: date = Field(alias="transactionDate")
+    amount: MoneyResponse
+    category_ids: list[UUID] = Field(alias="categoryIds")
+
+
 class CorrectionCashRelease(_Projection):
     settlement_id: UUID = Field(alias="settlementId")
     confirmation_order: int = Field(alias="confirmationOrder")
@@ -130,6 +160,12 @@ class CorrectionCashRelease(_Projection):
     cash_before: MoneyResponse = Field(alias="cashBefore")
     cash_after: MoneyResponse = Field(alias="cashAfter")
     released: MoneyResponse
+    receiving_account_id: UUID | None = Field(
+        default=None, alias="receivingAccountId", exclude_if=lambda value: value is None
+    )
+    preserved_surplus_income: PreservedSurplusIncome | None = Field(
+        default=None, alias="preservedSurplusIncome", exclude_if=lambda value: value is None
+    )
     credit_account_id: UUID = Field(alias="creditAccountId")
     credit_before: MoneyResponse = Field(alias="creditBefore")
     credit_after: MoneyResponse = Field(alias="creditAfter")

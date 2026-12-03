@@ -12,6 +12,8 @@ from core_console.database.dependencies import get_session
 from core_console.modules.finance.advance_correction_schemas import (
     AdvanceAttributionCorrectionCommandV2,
     AdvanceAttributionCorrectionDraft,
+    AdvanceCancellationCommandV4,
+    AdvanceCancellationDraft,
     AdvanceCorrectionDraftV1,
     AdvanceCorrectionPreview,
     AdvanceCorrectionResponse,
@@ -59,7 +61,18 @@ def _request_schema(model: type[AdvanceCorrectionDraftV1]) -> dict[str, object]:
         if issubclass(model, AdvanceAttributionCorrectionCommandV2)
         else AdvanceDateCorrectionDraft
     )
-    return {"anyOf": [cast(dict[str, object], inline(schema)), date_model.model_json_schema()]}
+    cancel_model = (
+        AdvanceCancellationCommandV4
+        if issubclass(model, AdvanceAttributionCorrectionCommandV2)
+        else AdvanceCancellationDraft
+    )
+    return {
+        "anyOf": [
+            cast(dict[str, object], inline(schema)),
+            date_model.model_json_schema(),
+            cancel_model.model_json_schema(),
+        ]
+    }
 
 
 @router.post(
@@ -86,10 +99,12 @@ async def post_preview(
 ) -> AdvanceCorrectionPreview:
     await _run_finance_workflow(require_advance_ledger(session, actor.id, ledger_id))
     try:
-        draft: AdvanceCorrectionDraftV1 | AdvanceDateCorrectionDraft = TypeAdapter(
+        draft: AdvanceCorrectionDraftV1 | AdvanceDateCorrectionDraft | AdvanceCancellationDraft
+        draft = TypeAdapter(
             AdvanceCorrectionDraftV1
             | AdvanceAttributionCorrectionDraft
             | AdvanceDateCorrectionDraft
+            | AdvanceCancellationDraft
         ).validate_json(await request.body())
     except ValidationError:
         raise _problem(
