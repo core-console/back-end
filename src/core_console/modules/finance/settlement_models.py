@@ -97,6 +97,7 @@ class FinanceSettlement(Base):
     participant_id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True))
     original_participant_id: Mapped[UUID | None] = mapped_column(PostgreSQLUUID(as_uuid=True))
     action_kind: Mapped[str] = mapped_column(Text, server_default="standard")
+    cancelled: Mapped[bool] = mapped_column(server_default=text("false"))
     receiving_account_id: Mapped[UUID | None] = mapped_column(PostgreSQLUUID(as_uuid=True))
     paying_account_id: Mapped[UUID | None] = mapped_column(PostgreSQLUUID(as_uuid=True))
     reason: Mapped[str | None] = mapped_column(Text)

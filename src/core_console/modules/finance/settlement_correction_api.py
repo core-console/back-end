@@ -11,11 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_console.database.dependencies import get_session
 from core_console.modules.finance.advances import _problem, require_advance_ledger
 from core_console.modules.finance.api import _run_finance_workflow
+from core_console.modules.finance.settlement_cancellation import preview_settlement_cancellation
 from core_console.modules.finance.settlement_correction_schemas import (
     SettlementAccountCorrectionCommandV4,
     SettlementAccountCorrectionDraft,
     SettlementAttributionCorrectionCommandV3,
     SettlementAttributionCorrectionDraft,
+    SettlementCancellationCommandV6,
+    SettlementCancellationDraft,
     SettlementCorrectionCommandV2,
     SettlementCorrectionDraftV1,
     SettlementCorrectionDraftV2,
@@ -80,11 +83,17 @@ def _request_schema(model: type[SettlementCorrectionDraftV2]) -> dict[str, objec
         if issubclass(model, SettlementCorrectionCommandV2)
         else SettlementDateCorrectionDraft
     )
+    cancellation_model = (
+        SettlementCancellationCommandV6
+        if issubclass(model, SettlementCorrectionCommandV2)
+        else SettlementCancellationDraft
+    )
     return {
         "anyOf": [
             cast(dict[str, object], inline(schema)),
             account_model.model_json_schema(),
             date_model.model_json_schema(),
+            cancellation_model.model_json_schema(),
         ]
     }
 
@@ -116,17 +125,25 @@ async def post_preview(
             SettlementCorrectionDraftV1
             | SettlementAccountCorrectionDraft
             | SettlementDateCorrectionDraft
+            | SettlementCancellationDraft
         ) = TypeAdapter(
             SettlementCorrectionDraftV1
             | SettlementCorrectionDraftV2
             | SettlementAttributionCorrectionDraft
             | SettlementAccountCorrectionDraft
             | SettlementDateCorrectionDraft
+            | SettlementCancellationDraft
         ).validate_json(await request.body())
     except ValidationError:
         raise _problem(
             422, "validation_error", "The request did not satisfy the API contract."
         ) from None
+    if isinstance(draft, SettlementCancellationDraft):
+        return await _run_finance_workflow(
+            preview_settlement_cancellation(
+                session, owner_id=actor.id, ledger_id=ledger_id, draft=draft
+            )
+        )
     return await _run_finance_workflow(
         preview_settlement_correction(session, owner_id=actor.id, ledger_id=ledger_id, draft=draft)
     )

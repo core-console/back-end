@@ -146,6 +146,26 @@ class SettlementDateCorrectionCommandV5(SettlementDateCorrectionDraft):
         return {**super().canonical(), "previewToken": self.preview_token}
 
 
+class SettlementCancellationDraft(SettlementCorrectionIntent):
+    kind: Literal["cancel"]
+    cash_did_not_occur: bool = Field(alias="cashDidNotOccur", strict=True)
+
+    def canonical(self) -> dict[str, object]:
+        return {
+            "settlementId": str(self.settlement_id),
+            "kind": self.kind,
+            "cashDidNotOccur": self.cash_did_not_occur,
+            "reason": self.reason,
+        }
+
+
+class SettlementCancellationCommandV6(SettlementCancellationDraft):
+    preview_token: str = Field(alias="previewToken", strict=True, pattern=r"^[0-9a-f]{64}$")
+
+    def canonical(self) -> dict[str, object]:
+        return {**super().canonical(), "previewToken": self.preview_token}
+
+
 class CorrectionCashAllocation(_Projection):
     position: int
     obligation_id: UUID = Field(alias="obligationId")
@@ -205,6 +225,38 @@ class ReceivingAccountChange(_Projection):
     after: CorrectionAccountReference
 
 
+class CancellationApplication(ReceiptCreditApplication):
+    origin_settlement_id: UUID = Field(alias="originSettlementId")
+
+
+class CancellationReturn(CorrectionCreditReturn):
+    origin_settlement_id: UUID = Field(alias="originSettlementId")
+    returned_before: MoneyResponse = Field(alias="returnedBefore")
+    returned_after: MoneyResponse = Field(alias="returnedAfter")
+
+
+class CancellationOrigin(_Projection):
+    origin: CreditOriginResponse
+    original_amount: MoneyResponse = Field(alias="originalAmount")
+    retained_after: MoneyResponse = Field(alias="retainedAfter")
+    available_after: MoneyResponse = Field(alias="availableAfter")
+
+
+class SettlementCancellation(_Projection):
+    target_kind: Literal["standard", "creditApplication", "creditReturn"] = Field(
+        alias="targetKind"
+    )
+    cash_did_not_occur: bool = Field(alias="cashDidNotOccur")
+    blocked_reasons: list[str] = Field(alias="blockedReasons")
+    original: ReceiptCorrectionFacts
+    original_receiving_account_id: UUID | None = Field(alias="originalReceivingAccountId")
+    paying_account_id: UUID | None = Field(alias="payingAccountId")
+    allocation_release_order: list[int] = Field(alias="allocationReleaseOrder")
+    applications: list[CancellationApplication]
+    returns: list[CancellationReturn]
+    origins: list[CancellationOrigin]
+
+
 class SettlementCorrectionPreview(_Projection):
     preview_token: str = Field(alias="previewToken")
     settlement_id: UUID = Field(alias="settlementId")
@@ -245,6 +297,9 @@ class SettlementCorrectionPreview(_Projection):
     account_effects: list[CorrectionAccountEffect] = Field(alias="accountEffects")
     credit_correction: ReceiptCreditCorrection | None = Field(
         default=None, alias="creditCorrection", exclude_if=lambda value: value is None
+    )
+    cancellation: SettlementCancellation | None = Field(
+        default=None, exclude_if=lambda value: value is None
     )
 
 

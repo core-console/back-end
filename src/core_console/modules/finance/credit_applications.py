@@ -335,6 +335,8 @@ async def inspect_credit_application(
         )
     return CreditApplicationResponse(
         id=settlement.id,
+        cancelled=True if settlement.cancelled else None,
+        effectiveAmount=_money(Decimal(0), currency) if settlement.cancelled else None,
         ledgerId=settlement.ledger_id,
         participantId=settlement.participant_id,
         selectedObligationIds=settlement.selected_obligation_ids or [],

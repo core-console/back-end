@@ -42,7 +42,11 @@ async def credit_returns_by_origin(
     rows = await session.execute(
         select(fragment, FinanceSettlement)
         .join(FinanceSettlement, FinanceSettlement.id == fragment.settlement_id)
-        .where(fragment.ledger_id == ledger_id, fragment.origin_settlement_id.in_(origin_ids))
+        .where(
+            fragment.ledger_id == ledger_id,
+            fragment.origin_settlement_id.in_(origin_ids),
+            FinanceSettlement.cancelled.is_(False),
+        )
         .order_by(FinanceSettlement.confirmation_order, FinanceSettlement.id, fragment.position)
     )
     result: dict[UUID, list[CorrectionCreditReturn]] = {}
@@ -275,6 +279,8 @@ async def inspect_credit_return(
     currency = settlement.currency
     return CreditReturnResponse(
         id=settlement.id,
+        cancelled=True if settlement.cancelled else None,
+        effectiveAmount=_money(Decimal(0), currency) if settlement.cancelled else None,
         ledgerId=settlement.ledger_id,
         participantId=settlement.participant_id,
         payingAccountId=settlement.paying_account_id,
@@ -292,6 +298,7 @@ async def inspect_credit_return(
                 originDate=receipt.transaction_date,
                 originConfirmationOrder=receipt.confirmation_order,
                 amount=_money(fragment.amount, currency),
+                effectiveAmount=_money(Decimal(0), currency) if settlement.cancelled else None,
                 availableBefore=_money(fragment.origin_available_before, currency),
                 availableAfter=_money(
                     subtract(fragment.origin_available_before, fragment.amount), currency

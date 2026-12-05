@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     CheckConstraint,
+    ColumnElement,
     Date,
     DateTime,
     ForeignKey,
@@ -325,6 +326,13 @@ class FinanceTransaction(Base):
             deferrable=True,
             initially="DEFERRED",
         ),
+        ForeignKeyConstraint(
+            ["cancelled_by_settlement_correction_id", "ledger_id"],
+            ["finance_settlement_corrections.id", "finance_settlement_corrections.ledger_id"],
+            name="fk_finance_transactions_settlement_cancellation",
+            deferrable=True,
+            initially="DEFERRED",
+        ),
         Index(
             "ix_finance_transactions_ledger_date_id",
             "ledger_id",
@@ -350,6 +358,16 @@ class FinanceTransaction(Base):
     cancelled_by_advance_correction_id: Mapped[UUID | None] = mapped_column(
         PostgreSQLUUID(as_uuid=True)
     )
+    cancelled_by_settlement_correction_id: Mapped[UUID | None] = mapped_column(
+        PostgreSQLUUID(as_uuid=True)
+    )
+
+    @classmethod
+    def is_effective(cls) -> ColumnElement[bool]:
+        return cls.cancelled_by_advance_correction_id.is_(None) & (
+            cls.cancelled_by_settlement_correction_id.is_(None)
+        )
+
     transaction_date: Mapped[date] = mapped_column(Date, nullable=False)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

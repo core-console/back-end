@@ -177,7 +177,14 @@ class ForgivenessPreview(_Projection):
     allocations: list[ForgivenessAllocationResponse]
 
 
-class ForgivenessResponse(_Projection, SelectedScope):
+class _SettlementStatus(_Projection):
+    cancelled: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
+    effective_amount: MoneyResponse | None = Field(
+        default=None, alias="effectiveAmount", exclude_if=lambda value: value is None
+    )
+
+
+class ForgivenessResponse(_SettlementStatus, SelectedScope):
     kind: Literal["forgiveness"] = "forgiveness"
     id: UUID
     ledger_id: UUID = Field(alias="ledgerId")
@@ -327,7 +334,7 @@ class CombinedSettlementPreview(_Projection):
     allocations: list[CombinedCashAllocationResponse | ForgivenessAllocationResponse]
 
 
-class CombinedSettlementResponse(_Projection, SelectedScope):
+class CombinedSettlementResponse(_SettlementStatus, SelectedScope):
     kind: Literal["combined"] = "combined"
     id: UUID
     ledger_id: UUID = Field(alias="ledgerId")
@@ -405,7 +412,7 @@ class CreditOriginResponse(_Projection):
     )
 
 
-class SettlementResponse(_Projection):
+class SettlementResponse(_SettlementStatus):
     id: UUID
     ledger_id: UUID = Field(alias="ledgerId")
     participant_id: UUID = Field(alias="participantId")
@@ -506,6 +513,9 @@ class CreditConsumptionResponse(_Projection):
     origin_date: date = Field(alias="originDate")
     origin_confirmation_order: int = Field(alias="originConfirmationOrder")
     amount: MoneyResponse
+    effective_amount: MoneyResponse | None = Field(
+        default=None, alias="effectiveAmount", exclude_if=lambda value: value is None
+    )
     available_before: MoneyResponse = Field(alias="availableBefore")
     available_after: MoneyResponse = Field(alias="availableAfter")
 
@@ -522,7 +532,7 @@ class CreditApplicationPreview(_Projection):
     origins: list[CreditConsumptionResponse]
 
 
-class CreditApplicationResponse(_Projection, SelectedScope):
+class CreditApplicationResponse(_SettlementStatus, SelectedScope):
     kind: Literal["creditApplication"] = "creditApplication"
     id: UUID
     ledger_id: UUID = Field(alias="ledgerId")
@@ -578,7 +588,7 @@ class CreditReturnPreview(_Projection):
     origins: list[CreditConsumptionResponse]
 
 
-class CreditReturnResponse(_Projection):
+class CreditReturnResponse(_SettlementStatus):
     kind: Literal["creditReturn"] = "creditReturn"
     id: UUID
     ledger_id: UUID = Field(alias="ledgerId")

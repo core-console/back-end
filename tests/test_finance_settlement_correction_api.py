@@ -75,9 +75,9 @@ def test_correction_contract_exposes_complete_plans_and_own_recovery_evidence(ap
         "Finance-Command-Version",
         "Finance-Submission-Owner",
     }
-    intent, account_intent, date_intent = create["requestBody"]["content"]["application/json"][
-        "schema"
-    ]["anyOf"]
+    intent, account_intent, date_intent, cancellation = create["requestBody"]["content"][
+        "application/json"
+    ]["schema"]["anyOf"]
     assert intent["additionalProperties"] is False
     assert {
         "settlementId",
@@ -98,7 +98,7 @@ def test_correction_contract_exposes_complete_plans_and_own_recovery_evidence(ap
     } <= preview.keys()
     receipt = components["SettlementCorrectionCreatedReceipt"]["properties"]
     assert receipt["operation"]["const"] == "createFinanceSettlementCorrection"
-    assert receipt["commandVersion"]["enum"] == ["1", "2", "3", "4", "5"]
+    assert receipt["commandVersion"]["enum"] == ["1", "2", "3", "4", "5", "6"]
     assert "correctedParticipantId" in intent["properties"]
     assert account_intent["additionalProperties"] is False
     assert set(account_intent["required"]) == {
@@ -118,6 +118,16 @@ def test_correction_contract_exposes_complete_plans_and_own_recovery_evidence(ap
             "previewToken",
         }
     )
+    assert cancellation["additionalProperties"] is False
+    assert set(cancellation["required"]) == {
+        "kind",
+        "settlementId",
+        "reason",
+        "cashDidNotOccur",
+        "previewToken",
+    }
+    assert cancellation["properties"]["kind"]["const"] == "cancel"
+    assert "cancellation" in preview
     assert {
         "correctedParticipantId",
         "participantPositions",

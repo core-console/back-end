@@ -80,7 +80,9 @@ def _add(left: Decimal, right: Decimal) -> Decimal:
     return subtract(left, subtract(Decimal(0), right))
 
 
-async def _source(session: AsyncSession, ledger_id: UUID, id: UUID) -> FinanceSettlement:
+async def _source(
+    session: AsyncSession, ledger_id: UUID, id: UUID, *, require_correctable: bool = True
+) -> FinanceSettlement:
     row = await session.scalar(
         select(FinanceSettlement)
         .where(FinanceSettlement.id == id, FinanceSettlement.ledger_id == ledger_id)
@@ -88,11 +90,11 @@ async def _source(session: AsyncSession, ledger_id: UUID, id: UUID) -> FinanceSe
     )
     if row is None:
         raise _problem(404, "finance_settlement_not_found", "Settlement was not found.")
-    if row.action_kind != "standard":
+    if require_correctable and (row.action_kind != "standard" or row.cancelled):
         raise _problem(
             409,
             "finance_settlement_correction_ineligible",
-            "Credit application and return require their own coordinated Correction.",
+            "This Settlement no longer supports original-fact Corrections.",
         )
     return row
 
@@ -213,11 +215,20 @@ async def _receipt_movement_accounts(
 async def _effects(
     session: AsyncSession, source: FinanceSettlement
 ) -> list[ReceiptFinancialEffect]:
-    ids = await _effect_transaction_ids(session, source.id)
+    return await _read_financial_effects(
+        session, await _effect_transaction_ids(session, source.id), source.currency
+    )
+
+
+async def _read_financial_effects(
+    session: AsyncSession, ids: set[UUID], currency: str
+) -> list[ReceiptFinancialEffect]:
     result = []
     for id in sorted(ids):
         tx = await session.get(FinanceTransaction, id, populate_existing=True)
         assert tx is not None
+        if tx.cancelled_by_advance_correction_id or tx.cancelled_by_settlement_correction_id:
+            continue
         movements = (
             await session.scalars(
                 select(FinanceAccountMovement)
@@ -248,9 +259,9 @@ async def _effects(
                 ],
                 income=_money(
                     allocation.amount if allocation and tx.kind == "income" else Decimal(0),
-                    source.currency,
+                    currency,
                 ),
-                expense=_money(allocation.amount, source.currency)
+                expense=_money(allocation.amount, currency)
                 if allocation and tx.kind == "expense"
                 else None,
                 categoryId=allocation.category_id if allocation else None,
@@ -1861,7 +1872,7 @@ async def list_settlement_corrections(
     session: AsyncSession, *, owner_id: UUID, ledger_id: UUID, settlement_id: UUID
 ) -> list[SettlementCorrectionResponse]:
     await require_advance_ledger(session, owner_id, ledger_id)
-    await _source(session, ledger_id, settlement_id)
+    await _source(session, ledger_id, settlement_id, require_correctable=False)
     rows = await session.scalars(
         select(FinanceSettlementCorrection)
         .where(FinanceSettlementCorrection.settlement_id == settlement_id)

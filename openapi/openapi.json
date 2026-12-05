@@ -3465,6 +3465,174 @@
         "title": "BalanceAdjustmentUpdatedResultResponse",
         "type": "object"
       },
+      "CancellationApplication": {
+        "additionalProperties": false,
+        "properties": {
+          "applicationTransactionId": {
+            "format": "uuid",
+            "title": "Applicationtransactionid",
+            "type": "string"
+          },
+          "appliedAfter": {
+            "$ref": "#/components/schemas/MoneyResponse"
+          },
+          "appliedBefore": {
+            "$ref": "#/components/schemas/MoneyResponse"
+          },
+          "confirmationOrder": {
+            "title": "Confirmationorder",
+            "type": "integer"
+          },
+          "obligationId": {
+            "format": "uuid",
+            "title": "Obligationid",
+            "type": "string"
+          },
+          "originSettlementId": {
+            "format": "uuid",
+            "title": "Originsettlementid",
+            "type": "string"
+          },
+          "originalApplied": {
+            "$ref": "#/components/schemas/MoneyResponse"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "released": {
+            "$ref": "#/components/schemas/MoneyResponse"
+          },
+          "restatementTransactionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restatementtransactionid"
+          },
+          "settlementId": {
+            "format": "uuid",
+            "title": "Settlementid",
+            "type": "string"
+          },
+          "transactionDate": {
+            "format": "date",
+            "title": "Transactiondate",
+            "type": "string"
+          }
+        },
+        "required": [
+          "settlementId",
+          "confirmationOrder",
+          "transactionDate",
+          "obligationId",
+          "position",
+          "applicationTransactionId",
+          "originalApplied",
+          "appliedBefore",
+          "appliedAfter",
+          "released",
+          "restatementTransactionId",
+          "originSettlementId"
+        ],
+        "title": "CancellationApplication",
+        "type": "object"
+      },
+      "CancellationOrigin": {
+        "additionalProperties": false,
+        "properties": {
+          "availableAfter": {
+            "$ref": "#/components/schemas/MoneyResponse"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/CreditOriginResponse"
+          },
+          "originalAmount": {
+            "$ref": "#/components/schemas/MoneyResponse"
+          },
+          "retainedAfter": {
+            "$ref": "#/components/schemas/MoneyResponse"
+          }
+        },
+        "required": [
+          "origin",
+          "originalAmount",
+          "retainedAfter",
+          "availableAfter"
+        ],
+        "title": "CancellationOrigin",
+        "type": "object"
+      },
+      "CancellationReturn": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmationOrder": {
+            "title": "Confirmationorder",
+            "type": "integer"
+          },
+          "originAmount": {
+            "$ref": "#/components/schemas/MoneyResponse"
+          },
+          "originSettlementId": {
+            "format": "uuid",
+            "title": "Originsettlementid",
+            "type": "string"
+          },
+          "payingAccountId": {
+            "format": "uuid",
+            "title": "Payingaccountid",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "returnAmount": {
+            "$ref": "#/components/schemas/MoneyResponse"
+          },
+          "returnedAfter": {
+            "$ref": "#/components/schemas/MoneyResponse"
+          },
+          "returnedBefore": {
+            "$ref": "#/components/schemas/MoneyResponse"
+          },
+          "settlementId": {
+            "format": "uuid",
+            "title": "Settlementid",
+            "type": "string"
+          },
+          "transactionDate": {
+            "format": "date",
+            "title": "Transactiondate",
+            "type": "string"
+          },
+          "transactionId": {
+            "format": "uuid",
+            "title": "Transactionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "settlementId",
+          "confirmationOrder",
+          "position",
+          "transactionId",
+          "transactionDate",
+          "payingAccountId",
+          "returnAmount",
+          "originAmount",
+          "originSettlementId",
+          "returnedBefore",
+          "returnedAfter"
+        ],
+        "title": "CancellationReturn",
+        "type": "object"
+      },
       "CashAllocationResponse": {
         "additionalProperties": false,
         "properties": {
@@ -4326,6 +4494,18 @@
           "amount": {
             "$ref": "#/components/schemas/MoneyResponse"
           },
+          "cancelled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled"
+          },
           "confirmationOrder": {
             "title": "Confirmationorder",
             "type": "integer"
@@ -4339,6 +4519,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/CreditOriginResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "effectiveAmount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyResponse"
               },
               {
                 "type": "null"
@@ -5263,6 +5453,18 @@
           "amount": {
             "$ref": "#/components/schemas/MoneyResponse"
           },
+          "cancelled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled"
+          },
           "confirmationOrder": {
             "title": "Confirmationorder",
             "type": "integer"
@@ -5271,6 +5473,16 @@
             "format": "date-time",
             "title": "Confirmedat",
             "type": "string"
+          },
+          "effectiveAmount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "format": "uuid",
@@ -5362,6 +5574,16 @@
           },
           "availableBefore": {
             "$ref": "#/components/schemas/MoneyResponse"
+          },
+          "effectiveAmount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "liabilityAccountId": {
             "format": "uuid",
@@ -5537,6 +5759,18 @@
           "amount": {
             "$ref": "#/components/schemas/MoneyResponse"
           },
+          "cancelled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled"
+          },
           "confirmationOrder": {
             "title": "Confirmationorder",
             "type": "integer"
@@ -5545,6 +5779,16 @@
             "format": "date-time",
             "title": "Confirmedat",
             "type": "string"
+          },
+          "effectiveAmount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "format": "uuid",
@@ -5687,6 +5931,18 @@
           "amount": {
             "$ref": "#/components/schemas/MoneyResponse"
           },
+          "cancelled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled"
+          },
           "confirmationOrder": {
             "title": "Confirmationorder",
             "type": "integer"
@@ -5698,6 +5954,16 @@
           },
           "creditOrigin": {
             "$ref": "#/components/schemas/CreditOriginResponse"
+          },
+          "effectiveAmount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "format": "uuid",
@@ -6230,6 +6496,18 @@
           "amount": {
             "$ref": "#/components/schemas/MoneyResponse"
           },
+          "cancelled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled"
+          },
           "confirmationOrder": {
             "title": "Confirmationorder",
             "type": "integer"
@@ -6238,6 +6516,16 @@
             "format": "date-time",
             "title": "Confirmedat",
             "type": "string"
+          },
+          "effectiveAmount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "effectiveForgivenessAmount": {
             "anyOf": [
@@ -6472,6 +6760,18 @@
           "amount": {
             "$ref": "#/components/schemas/MoneyResponse"
           },
+          "cancelled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled"
+          },
           "confirmationOrder": {
             "title": "Confirmationorder",
             "type": "integer"
@@ -6485,6 +6785,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/CreditOriginResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "effectiveAmount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyResponse"
               },
               {
                 "type": "null"
@@ -8132,6 +8442,18 @@
           "amount": {
             "$ref": "#/components/schemas/MoneyResponse"
           },
+          "cancelled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled"
+          },
           "confirmationOrder": {
             "title": "Confirmationorder",
             "type": "integer"
@@ -8143,6 +8465,16 @@
           },
           "creditOrigin": {
             "$ref": "#/components/schemas/CreditOriginResponse"
+          },
+          "effectiveAmount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "format": "uuid",
@@ -8256,6 +8588,18 @@
           "amount": {
             "$ref": "#/components/schemas/MoneyResponse"
           },
+          "cancelled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled"
+          },
           "confirmationOrder": {
             "title": "Confirmationorder",
             "type": "integer"
@@ -8269,6 +8613,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/CreditOriginResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "effectiveAmount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyResponse"
               },
               {
                 "type": "null"
@@ -8390,6 +8744,18 @@
           "amount": {
             "$ref": "#/components/schemas/MoneyResponse"
           },
+          "cancelled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled"
+          },
           "confirmationOrder": {
             "title": "Confirmationorder",
             "type": "integer"
@@ -8398,6 +8764,16 @@
             "format": "date-time",
             "title": "Confirmedat",
             "type": "string"
+          },
+          "effectiveAmount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "format": "uuid",
@@ -8492,6 +8868,100 @@
           "allocations"
         ],
         "title": "SelectedSettlementResponse",
+        "type": "object"
+      },
+      "SettlementCancellation": {
+        "additionalProperties": false,
+        "properties": {
+          "allocationReleaseOrder": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Allocationreleaseorder",
+            "type": "array"
+          },
+          "applications": {
+            "items": {
+              "$ref": "#/components/schemas/CancellationApplication"
+            },
+            "title": "Applications",
+            "type": "array"
+          },
+          "blockedReasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blockedreasons",
+            "type": "array"
+          },
+          "cashDidNotOccur": {
+            "title": "Cashdidnotoccur",
+            "type": "boolean"
+          },
+          "original": {
+            "$ref": "#/components/schemas/ReceiptCorrectionFacts"
+          },
+          "originalReceivingAccountId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Originalreceivingaccountid"
+          },
+          "origins": {
+            "items": {
+              "$ref": "#/components/schemas/CancellationOrigin"
+            },
+            "title": "Origins",
+            "type": "array"
+          },
+          "payingAccountId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payingaccountid"
+          },
+          "returns": {
+            "items": {
+              "$ref": "#/components/schemas/CancellationReturn"
+            },
+            "title": "Returns",
+            "type": "array"
+          },
+          "targetKind": {
+            "enum": [
+              "standard",
+              "creditApplication",
+              "creditReturn"
+            ],
+            "title": "Targetkind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "targetKind",
+          "cashDidNotOccur",
+          "blockedReasons",
+          "original",
+          "originalReceivingAccountId",
+          "payingAccountId",
+          "allocationReleaseOrder",
+          "applications",
+          "returns",
+          "origins"
+        ],
+        "title": "SettlementCancellation",
         "type": "object"
       },
       "SettlementCommandValidationRejection": {
@@ -8613,7 +9083,8 @@
               "2",
               "3",
               "4",
-              "5"
+              "5",
+              "6"
             ],
             "title": "Commandversion",
             "type": "string"
@@ -8732,7 +9203,8 @@
               "2",
               "3",
               "4",
-              "5"
+              "5",
+              "6"
             ],
             "title": "Commandversion",
             "type": "string"
@@ -8901,6 +9373,16 @@
           },
           "before": {
             "$ref": "#/components/schemas/ReceiptCorrectionFacts"
+          },
+          "cancellation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettlementCancellation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "confirmationOrder": {
             "title": "Confirmationorder",
@@ -9156,7 +9638,8 @@
               "2",
               "3",
               "4",
-              "5"
+              "5",
+              "6"
             ],
             "title": "Commandversion",
             "type": "string"
@@ -9217,6 +9700,16 @@
           },
           "before": {
             "$ref": "#/components/schemas/ReceiptCorrectionFacts"
+          },
+          "cancellation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettlementCancellation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "confirmationOrder": {
             "title": "Confirmationorder",
@@ -9450,7 +9943,8 @@
               "2",
               "3",
               "4",
-              "5"
+              "5",
+              "6"
             ],
             "title": "Commandversion",
             "type": "string"
@@ -9520,7 +10014,8 @@
               "2",
               "3",
               "4",
-              "5"
+              "5",
+              "6"
             ],
             "title": "Commandversion",
             "type": "string"
@@ -10049,6 +10544,18 @@
           "amount": {
             "$ref": "#/components/schemas/MoneyResponse"
           },
+          "cancelled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled"
+          },
           "confirmationOrder": {
             "title": "Confirmationorder",
             "type": "integer"
@@ -10057,6 +10564,16 @@
             "format": "date-time",
             "title": "Confirmedat",
             "type": "string"
+          },
+          "effectiveAmount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "format": "uuid",
@@ -16633,6 +17150,44 @@
                     ],
                     "title": "SettlementDateCorrectionCommandV5",
                     "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "cashDidNotOccur": {
+                        "title": "Cashdidnotoccur",
+                        "type": "boolean"
+                      },
+                      "kind": {
+                        "const": "cancel",
+                        "title": "Kind",
+                        "type": "string"
+                      },
+                      "previewToken": {
+                        "pattern": "^[0-9a-f]{64}$",
+                        "title": "Previewtoken",
+                        "type": "string"
+                      },
+                      "reason": {
+                        "maxLength": 500,
+                        "title": "Reason",
+                        "type": "string"
+                      },
+                      "settlementId": {
+                        "format": "uuid",
+                        "title": "Settlementid",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "settlementId",
+                      "reason",
+                      "kind",
+                      "cashDidNotOccur",
+                      "previewToken"
+                    ],
+                    "title": "SettlementCancellationCommandV6",
+                    "type": "object"
                   }
                 ]
               }
@@ -16901,6 +17456,38 @@
                       "correctedTransactionDate"
                     ],
                     "title": "SettlementDateCorrectionDraft",
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "cashDidNotOccur": {
+                        "title": "Cashdidnotoccur",
+                        "type": "boolean"
+                      },
+                      "kind": {
+                        "const": "cancel",
+                        "title": "Kind",
+                        "type": "string"
+                      },
+                      "reason": {
+                        "maxLength": 500,
+                        "title": "Reason",
+                        "type": "string"
+                      },
+                      "settlementId": {
+                        "format": "uuid",
+                        "title": "Settlementid",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "settlementId",
+                      "reason",
+                      "kind",
+                      "cashDidNotOccur"
+                    ],
+                    "title": "SettlementCancellationDraft",
                     "type": "object"
                   }
                 ]

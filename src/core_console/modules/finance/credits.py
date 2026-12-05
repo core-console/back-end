@@ -101,10 +101,15 @@ async def _credit_origins(
                     FinanceCreditReturnFragment.origin_settlement_id,
                     func.sum(FinanceCreditReturnFragment.amount),
                 )
+                .join(
+                    FinanceSettlement,
+                    FinanceSettlement.id == FinanceCreditReturnFragment.settlement_id,
+                )
                 .where(
+                    FinanceSettlement.cancelled.is_(False),
                     FinanceCreditReturnFragment.origin_settlement_id.in_(
                         [o.settlement_id for o, _ in rows]
-                    )
+                    ),
                 )
                 .group_by(FinanceCreditReturnFragment.origin_settlement_id)
             )

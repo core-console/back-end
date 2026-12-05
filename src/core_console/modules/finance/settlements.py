@@ -553,6 +553,9 @@ async def inspect_settlement(
         | restated_settlement_date_through_receipt
         | restated_advance_date_after_receipt
         | FinanceAdvance.cancelled
+        | resolution_through_receipt.with_only_columns(prior.settlement_id)
+        .where(FinanceSettlement.cancelled.is_(True))
+        .exists()
     )
     credit = FinanceCreditApplicationAllocation
     credit_through_receipt = (
@@ -705,6 +708,10 @@ async def inspect_settlement(
         )
         return CombinedSettlementResponse(
             id=settlement.id,
+            cancelled=True if settlement.cancelled else None,
+            effectiveAmount=_money(Decimal(0), settlement.currency)
+            if settlement.cancelled
+            else None,
             ledgerId=ledger_id,
             participantId=settlement.participant_id,
             originalParticipantId=settlement.original_participant_id,
@@ -713,8 +720,13 @@ async def inspect_settlement(
             originalTransactionDate=settlement.original_transaction_date,
             amount=_money(settlement.amount, settlement.currency),
             forgivenessAmount=_money(forgiven, settlement.currency),
-            effectiveCashAmount=_money(settlement.effective_cash_amount, settlement.currency)
-            if settlement.effective_cash_amount is not None
+            effectiveCashAmount=_money(
+                Decimal(0)
+                if settlement.cancelled
+                else settlement.effective_cash_amount or Decimal(0),
+                settlement.currency,
+            )
+            if settlement.cancelled or settlement.effective_cash_amount is not None
             else None,
             effectiveForgivenessAmount=effective_forgiveness,
             acceptedSurplus=_money(income.amount, settlement.currency) if income else None,
@@ -732,6 +744,10 @@ async def inspect_settlement(
         assert settlement.selected_obligation_ids is not None
         return ForgivenessResponse(
             id=settlement.id,
+            cancelled=True if settlement.cancelled else None,
+            effectiveAmount=_money(Decimal(0), settlement.currency)
+            if settlement.cancelled
+            else None,
             ledgerId=ledger_id,
             participantId=settlement.participant_id,
             originalParticipantId=settlement.original_participant_id,
@@ -768,6 +784,8 @@ async def inspect_settlement(
     assert settlement.receiving_account_id is not None
     result = SettlementResponse(
         id=settlement.id,
+        cancelled=True if settlement.cancelled else None,
+        effectiveAmount=_money(Decimal(0), settlement.currency) if settlement.cancelled else None,
         ledgerId=ledger_id,
         participantId=settlement.participant_id,
         originalParticipantId=settlement.original_participant_id,
