@@ -767,66 +767,71 @@ async def test_application_and_cancellation_serialize_in_both_orders(
     preview = await finance.client.post(f"{finance.base}/settlements/preview", json=draft)
     assert preview.status_code == 200, preview.text
     apply = draft | {"previewToken": preview.json()["previewToken"]}
+    cancel_headers = finance.headers()
+    apply_headers = submission_headers(finance.actor.id) | {"Finance-Command-Version": "7"}
 
     leader_module: ModuleType
-    follower_module: ModuleType
     if winner == "cancellation":
         leader_module, leader_method = settlement_cancellation, "_affected_graph"
-        follower_module = credit_applications
     else:
         leader_module, leader_method = credit_applications, "preview_credit_application"
-        follower_module = settlement_cancellation
     leader_read = getattr(leader_module, leader_method)
-    follower_lock = follower_module.get_finance_account_for_update
     leader_locked = asyncio.Event()
-    follower_started_locking = asyncio.Event()
+    follower_finished = asyncio.Event()
 
     async def hold_leader(*args: Any, **kwargs: Any) -> Any:
         result = await leader_read(*args, **kwargs)
         leader_locked.set()
-        await asyncio.wait_for(follower_started_locking.wait(), timeout=10)
+        # Keep the winner's real locks until the competing submission times out.
+        await asyncio.wait_for(follower_finished.wait(), timeout=10)
         return result
 
-    async def observe_follower(*args: Any, **kwargs: Any) -> Any:
-        follower_started_locking.set()
-        return await follower_lock(*args, **kwargs)
-
     async def cancel_receipt() -> Response:
-        if winner != "cancellation":
-            await asyncio.wait_for(leader_locked.wait(), timeout=10)
-        return await finance.submit(cancel)
+        return await finance.submit(cancel, cancel_headers)
 
     async def apply_credit_command() -> Response:
-        if winner != "application":
-            await asyncio.wait_for(leader_locked.wait(), timeout=10)
         return await finance.client.post(
             f"{finance.base}/settlements",
             json=apply,
-            headers=submission_headers(finance.actor.id) | {"Finance-Command-Version": "7"},
+            headers=apply_headers,
         )
+
+    leader, follower = (
+        (cancel_receipt, apply_credit_command)
+        if winner == "cancellation"
+        else (apply_credit_command, cancel_receipt)
+    )
+
+    async def run_follower() -> Response:
+        await asyncio.wait_for(leader_locked.wait(), timeout=10)
+        try:
+            return await follower()
+        finally:
+            follower_finished.set()
 
     with monkeypatch.context() as race:
         race.setattr(leader_module, leader_method, hold_leader)
-        race.setattr(follower_module, "get_finance_account_for_update", observe_follower)
         async with asyncio.TaskGroup() as tasks:
-            cancellation_task = tasks.create_task(cancel_receipt())
-            application_task = tasks.create_task(apply_credit_command())
-    cancellation, applied = cancellation_task.result(), application_task.result()
+            leader_task = tasks.create_task(leader())
+            follower_task = tasks.create_task(run_follower())
+    committed, busy = leader_task.result(), follower_task.result()
+    assert committed.status_code == 201, committed.text
+    assert busy.status_code == 409, busy.text
+    assert busy.json()["code"] == "finance_submission_busy"
+    assert "submissionReceipt" not in busy.json()
+    replayed = await follower()
+    assert replayed.status_code == 409, replayed.text
     detail = await read(finance.client, finance.source_path(source))
     if winner == "cancellation":
-        assert cancellation.status_code == 201, cancellation.text
-        assert applied.status_code == 409, applied.text
-        assert applied.json()["code"] == "finance_settlement_preview_stale"
+        assert replayed.json()["code"] == "finance_settlement_preview_stale"
         assert detail["cancelled"] is True
         await finance.reconcile(
             debt=[(a, "40.00"), (b, "50.00")], credit=[(source, "0.00")], receiving="1000.00"
         )
     else:
-        assert applied.status_code == 201, applied.text
-        assert cancellation.status_code == 409, cancellation.text
-        assert cancellation.json()["code"] == "finance_settlement_correction_preview_stale"
+        assert replayed.json()["code"] == "finance_settlement_correction_preview_stale"
         assert not detail.get("cancelled")
-        application_id = applied.json()["outcome"]["resource"]["id"]
+        application_id = committed.json()["outcome"]["resource"]["id"]
         [fragment] = (await read(finance.client, finance.source_path({"id": application_id})))[
             "allocations"
         ]
