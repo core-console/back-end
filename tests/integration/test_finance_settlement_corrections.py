@@ -92,6 +92,42 @@ async def test_receipt_100_to_70_releases_reverse_original_order_and_preserves_h
     )
 
 
+@pytest.mark.parametrize(
+    ("earlier_at_confirmation", "corrected_amount", "recorded_remaining", "effective_remaining"),
+    [("30.00", "10.00", "50.00", "70.00"), ("10.00", "30.00", "70.00", "50.00")],
+)
+async def test_later_receipt_keeps_original_and_restates_remaining_after_earlier_amount_changes(
+    advance_client: tuple[AsyncClient, User, str, dict[str, object]],
+    earlier_at_confirmation: str,
+    corrected_amount: str,
+    recorded_remaining: str,
+    effective_remaining: str,
+) -> None:
+    client, actor, base, draft = advance_client
+    await advance(client, actor, base, draft, "100.00", "2026-10-20")
+    earlier = await confirm(client, actor, base, repayment(draft, "30.00"))
+    if earlier_at_confirmation != "30.00":
+        await correct(client, actor, base, correction(earlier, earlier_at_confirmation))
+    later = await confirm(client, actor, base, repayment(draft, "20.00"))
+    await confirm(client, actor, base, repayment(draft, "10.00"))
+    [recorded_allocation] = later["allocations"]
+    assert recorded_allocation["remainingAfter"] == money(recorded_remaining)
+
+    await correct(client, actor, base, correction(earlier, corrected_amount))
+
+    response = await client.get(f"{base}/settlements/{later['id']}")
+    assert response.status_code == 200, response.text
+    assert response.json() == later | {
+        "allocations": [
+            recorded_allocation
+            | {
+                "remainingAfter": money(effective_remaining),
+                "originalRemainingAfter": money(recorded_remaining),
+            }
+        ]
+    }
+
+
 @pytest.mark.parametrize("nature, expected", [("asset", "70.00"), ("liability", "-70.00")])
 async def test_receipt_80_to_70_restates_account_signs_and_reopens_unforgiven_debt(
     advance_client: tuple[AsyncClient, User, str, dict[str, object]],

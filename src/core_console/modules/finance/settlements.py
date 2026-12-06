@@ -522,22 +522,21 @@ async def inspect_settlement(
         )
         .correlate(FinanceObligation)
     )
-    restated_attribution_through_receipt = (
-        resolution_through_receipt.with_only_columns(prior.settlement_id)
-        .where(
-            FinanceSettlement.original_participant_id.is_not(None),
-            (prior.effective_cash_paid != prior.cash_paid)
-            | (prior.effective_forgiven != prior.forgiven),
-        )
-        .exists()
+    # An earlier override can differ from the amount visible at this receipt's
+    # confirmation even when a later correction restored the original amount.
+    earlier_allocation_revised = (
+        FinanceSettlement.confirmation_order < settlement.confirmation_order
+    ) & (prior.effective_cash_paid.is_not(None) | prior.effective_forgiven.is_not(None))
+    attribution_or_date_restated = (
+        FinanceSettlement.original_participant_id.is_not(None)
+        | FinanceSettlement.original_transaction_date.is_not(None)
+    ) & (
+        (prior.effective_cash_paid != prior.cash_paid)
+        | (prior.effective_forgiven != prior.forgiven)
     )
-    restated_settlement_date_through_receipt = (
+    restated_allocation_through_receipt = (
         resolution_through_receipt.with_only_columns(prior.settlement_id)
-        .where(
-            FinanceSettlement.original_transaction_date.is_not(None),
-            (prior.effective_cash_paid != prior.cash_paid)
-            | (prior.effective_forgiven != prior.forgiven),
-        )
+        .where(earlier_allocation_revised | attribution_or_date_restated)
         .exists()
     )
     advance_corrections_after_receipt = select(FinanceAdvanceCorrection.id).where(
@@ -549,8 +548,7 @@ async def inspect_settlement(
         != FinanceAdvanceCorrection.plan["after"]["transactionDate"].astext,
     ).exists()
     preserve_original_remaining = (
-        restated_attribution_through_receipt
-        | restated_settlement_date_through_receipt
+        restated_allocation_through_receipt
         | restated_advance_date_after_receipt
         | FinanceAdvance.cancelled
         | resolution_through_receipt.with_only_columns(prior.settlement_id)
