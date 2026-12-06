@@ -1,11 +1,12 @@
 """Preview and atomic execution of accumulated cash repayments."""
 
 import json
+from collections import defaultdict
 from decimal import Decimal
 from hashlib import sha256
 from uuid import UUID, uuid4
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -20,6 +21,7 @@ from core_console.modules.finance.advances import (
     _problem,
     list_participant_obligations,
     require_advance_ledger,
+    require_ledger_participant,
 )
 from core_console.modules.finance.credit_application_models import (
     FinanceCreditApplicationAllocation,
@@ -47,6 +49,7 @@ from core_console.modules.finance.models import (
     FinanceParticipant,
     FinanceTransaction,
 )
+from core_console.modules.finance.money import allocation_amount_totals
 from core_console.modules.finance.money import subtract_money_amounts_exact as subtract
 from core_console.modules.finance.queries import (
     get_finance_account_balance,
@@ -100,6 +103,8 @@ from core_console.modules.finance.settlement_schemas import (
     SettlementDraftV2,
     SettlementDraftV3,
     SettlementDraftV4,
+    SettlementHistoryKind,
+    SettlementHistorySummary,
     SettlementPreview,
     SettlementResponse,
     SettlementSource,
@@ -627,18 +632,14 @@ async def inspect_settlement(
         )
     )
     transaction_ids.extend(correction_transactions)
-    effective_forgiveness = None
-    if any(a.effective_forgiven is not None for a, *_ in rows):
-        value = Decimal(0)
-        for a, *_ in rows:
-            value = subtract(
-                value,
-                subtract(
-                    Decimal(0),
-                    a.effective_forgiven if a.effective_forgiven is not None else a.forgiven,
-                ),
-            )
-        effective_forgiveness = _money(value, settlement.currency)
+    forgiven, restated_forgiveness = allocation_amount_totals(
+        (a.forgiven, a.effective_forgiven) for a, *_ in rows if a.kind == "forgiveness"
+    )
+    effective_forgiveness = (
+        _money(restated_forgiveness, settlement.currency)
+        if restated_forgiveness is not None
+        else None
+    )
     if settlement.reason is not None and settlement.receiving_account_id is not None:
         assert settlement.selected_obligation_ids is not None
         combined_allocations: list[
@@ -651,11 +652,9 @@ async def inspect_settlement(
             for a, *_ in rows
             if a.kind == "forgiveness"
         }
-        forgiven = Decimal(0)
         for allocation, obligation, advance, remaining, _ in rows:
             assert remaining is not None
             if allocation.kind == "forgiveness":
-                forgiven = subtract(forgiven, subtract(Decimal(0), allocation.forgiven))
                 combined_allocations.append(
                     ForgivenessAllocationResponse(
                         position=allocation.position,
@@ -894,25 +893,88 @@ async def _link_receipt_credit(
 
 async def list_participant_settlements(
     session: AsyncSession, *, owner_id: UUID, ledger_id: UUID, participant_id: UUID
-) -> list[SettlementSource]:
-    # Reuse the owner/Participant boundary, including archived identities.
-    await list_participant_obligations(
+) -> list[SettlementHistorySummary]:
+    await require_ledger_participant(
         session, owner_id=owner_id, ledger_id=ledger_id, participant_id=participant_id
     )
-    ids = (
-        await session.scalars(
-            select(FinanceSettlement.id)
-            .where(
-                FinanceSettlement.ledger_id == ledger_id,
-                FinanceSettlement.participant_id == participant_id,
-            )
-            .order_by(FinanceSettlement.transaction_date, FinanceSettlement.confirmation_order)
+    scoped = (
+        select(FinanceSettlement)
+        .where(
+            FinanceSettlement.ledger_id == ledger_id,
+            FinanceSettlement.participant_id == participant_id,
         )
-    ).all()
+        .cte("participant_settlements")
+    )
+    settlement = aliased(FinanceSettlement, scoped)
+    ids = select(scoped.c.id)
+    forgiveness = FinanceSettlementAllocation
+    application = FinanceCreditApplicationAllocation
+    amounts = union_all(
+        select(
+            forgiveness.settlement_id,
+            forgiveness.forgiven.label("recorded"),
+            forgiveness.effective_forgiven.label("effective"),
+        ).where(forgiveness.kind == "forgiveness", forgiveness.settlement_id.in_(ids)),
+        select(application.settlement_id, application.amount, application.effective_amount).where(
+            application.settlement_id.in_(ids)
+        ),
+    ).subquery()
+    rows = await session.execute(
+        select(settlement, amounts.c.recorded, amounts.c.effective)
+        .outerjoin(amounts, amounts.c.settlement_id == settlement.id)
+        .order_by(settlement.transaction_date, settlement.confirmation_order)
+    )
+    sources: dict[UUID, FinanceSettlement] = {}
+    allocations: defaultdict[UUID, list[tuple[Decimal, Decimal | None]]] = defaultdict(list)
+    for source, recorded, effective in rows:
+        sources[source.id] = source
+        if recorded is not None:
+            allocations[source.id].append((recorded, effective))
     return [
-        await inspect_settlement(session, owner_id=owner_id, ledger_id=ledger_id, settlement_id=id)
-        for id in ids
+        _settlement_history_summary(source, *allocation_amount_totals(allocations[source.id]))
+        for source in sources.values()
     ]
+
+
+def _settlement_history_summary(
+    source: FinanceSettlement, recorded_total: Decimal, effective_total: Decimal | None
+) -> SettlementHistorySummary:
+    kind: SettlementHistoryKind
+    amount = source.amount
+    original_credit_applied = None
+    forgiveness_amount = None
+    if source.action_kind == "creditApplication":
+        kind = "creditApplication"
+        if effective_total is not None:
+            amount = effective_total
+            original_credit_applied = _money(source.amount, source.currency)
+    elif source.action_kind == "creditReturn":
+        kind = "creditReturn"
+    elif source.reason is None:
+        kind = "cashReceipt"
+    elif source.receiving_account_id is None:
+        kind = "forgiveness"
+        if effective_total is not None:
+            amount = effective_total
+    else:
+        kind = "combined"
+        if source.effective_cash_amount is not None:
+            amount = source.effective_cash_amount
+        forgiveness_amount = _money(
+            recorded_total if effective_total is None else effective_total, source.currency
+        )
+    return SettlementHistorySummary(
+        id=source.id,
+        ledgerId=source.ledger_id,
+        participantId=source.participant_id,
+        kind=kind,
+        transactionDate=source.transaction_date,
+        confirmationOrder=source.confirmation_order,
+        cancelled=source.cancelled,
+        amount=_money(Decimal(0) if source.cancelled else amount, source.currency),
+        originalCreditApplied=original_credit_applied,
+        forgivenessAmount=forgiveness_amount,
+    )
 
 
 async def _record_credit(

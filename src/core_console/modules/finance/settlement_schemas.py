@@ -451,6 +451,33 @@ class ParticipantPositionResponse(_Projection):
     net_exposure: MoneyResponse = Field(alias="netExposure")
 
 
+type SettlementHistoryKind = Literal[
+    "cashReceipt", "combined", "forgiveness", "creditApplication", "creditReturn"
+]
+
+
+class SettlementHistorySummary(_Projection):
+    id: UUID
+    ledger_id: UUID = Field(alias="ledgerId")
+    participant_id: UUID = Field(alias="participantId")
+    kind: SettlementHistoryKind
+    transaction_date: date = Field(alias="transactionDate")
+    confirmation_order: int = Field(alias="confirmationOrder")
+    cancelled: bool
+    amount: MoneyResponse = Field(
+        description="The effective amount shown in history, or the recorded amount if unchanged."
+    )
+    original_credit_applied: MoneyResponse | None = Field(
+        default=None, alias="originalCreditApplied", exclude_if=lambda value: value is None
+    )
+    forgiveness_amount: MoneyResponse | None = Field(
+        default=None,
+        alias="forgivenessAmount",
+        description="The effective forgiven amount shown for a combined Settlement.",
+        exclude_if=lambda value: value is None,
+    )
+
+
 class SelectedSettlementResponse(SettlementResponse, SelectedScope):
     pass
 

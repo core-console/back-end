@@ -10312,6 +10312,89 @@
         "description": "Unresolved failure, guarded pre-admission proof, or terminal rejection.",
         "title": "SettlementFailureResponse"
       },
+      "SettlementHistoryKind": {
+        "enum": [
+          "cashReceipt",
+          "combined",
+          "forgiveness",
+          "creditApplication",
+          "creditReturn"
+        ],
+        "type": "string"
+      },
+      "SettlementHistorySummary": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/MoneyResponse",
+            "description": "The effective amount shown in history, or the recorded amount if unchanged."
+          },
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "boolean"
+          },
+          "confirmationOrder": {
+            "title": "Confirmationorder",
+            "type": "integer"
+          },
+          "forgivenessAmount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The effective forgiven amount shown for a combined Settlement."
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SettlementHistoryKind"
+          },
+          "ledgerId": {
+            "format": "uuid",
+            "title": "Ledgerid",
+            "type": "string"
+          },
+          "originalCreditApplied": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "participantId": {
+            "format": "uuid",
+            "title": "Participantid",
+            "type": "string"
+          },
+          "transactionDate": {
+            "format": "date",
+            "title": "Transactiondate",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ledgerId",
+          "participantId",
+          "kind",
+          "transactionDate",
+          "confirmationOrder",
+          "cancelled",
+          "amount"
+        ],
+        "title": "SettlementHistorySummary",
+        "type": "object"
+      },
       "SettlementInvalidProblem": {
         "additionalProperties": false,
         "properties": {
@@ -16837,6 +16920,7 @@
     },
     "/finance/ledgers/{ledgerId}/participants/{participantId}/settlements": {
       "get": {
+        "description": "Ordered by event date, then confirmation order. Read each Settlement separately for its Allocations and Credit provenance.",
         "operationId": "listFinanceParticipantSettlements",
         "parameters": [
           {
@@ -16866,7 +16950,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/SettlementSource"
+                    "$ref": "#/components/schemas/SettlementHistorySummary"
                   },
                   "title": "Response Listfinanceparticipantsettlements",
                   "type": "array"
@@ -16927,7 +17011,7 @@
           }
         },
         "security": [],
-        "summary": "Get Settlements",
+        "summary": "List participant Settlement history summaries",
         "tags": [
           "Finance"
         ]

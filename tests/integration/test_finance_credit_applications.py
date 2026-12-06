@@ -175,7 +175,8 @@ async def test_oldest_origin_consumption_selected_debt_and_history_survive_later
     )
     assert (await client.get(f"{base}/settlements/{detail['id']}")).json() == detail
     history = (await client.get(f"{base}/participants/{draft['participantId']}/settlements")).json()
-    assert next(s for s in history if s["id"] == detail["id"]) == detail
+    row = next(s for s in history if s["id"] == detail["id"])
+    assert (row["kind"], row["amount"]) == ("creditApplication", detail["amount"])
     position = (await client.get(f"{base}/participants/{draft['participantId']}/positions")).json()[
         0
     ]

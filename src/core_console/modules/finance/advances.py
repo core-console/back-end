@@ -480,9 +480,9 @@ async def inspect_advance(
     )
 
 
-async def list_participant_obligations(
+async def require_ledger_participant(
     session: AsyncSession, *, owner_id: UUID, ledger_id: UUID, participant_id: UUID
-) -> list[ObligationResponse]:
+) -> None:
     await require_advance_ledger(session, owner_id, ledger_id)
     if (
         await session.scalar(
@@ -493,6 +493,14 @@ async def list_participant_obligations(
         is None
     ):
         raise _problem(404, "finance_participant_not_found", "Participant was not found.")
+
+
+async def list_participant_obligations(
+    session: AsyncSession, *, owner_id: UUID, ledger_id: UUID, participant_id: UUID
+) -> list[ObligationResponse]:
+    await require_ledger_participant(
+        session, owner_id=owner_id, ledger_id=ledger_id, participant_id=participant_id
+    )
     rows = (
         await session.execute(
             select(FinanceAdvance, FinanceObligation)

@@ -1008,7 +1008,6 @@ def test_combined_settlement_contract_retains_typed_stages_and_versioned_recover
     for path, method, status in (
         ("/settlements/preview", "post", "200"),
         ("/settlements/{settlementId}", "get", "200"),
-        ("/participants/{participantId}/settlements", "get", "200"),
     ):
         response = schema["paths"][base + path][method]["responses"][status]["content"][
             "application/json"
@@ -1018,6 +1017,31 @@ def test_combined_settlement_contract_retains_typed_stages_and_versioned_recover
         if "$ref" in response:
             response = schema["components"]["schemas"][response["$ref"].rsplit("/", 1)[1]]
         assert any("CombinedSettlement" in branch.get("$ref", "") for branch in response["anyOf"])
+
+
+def test_participant_settlement_history_exposes_summaries_and_keeps_detail(app: FastAPI) -> None:
+    schema = app.openapi()
+    base = "/finance/ledgers/{ledgerId}"
+    history = schema["paths"][f"{base}/participants/{{participantId}}/settlements"]["get"]
+    assert history["operationId"] == "listFinanceParticipantSettlements"
+    assert history["responses"]["200"]["content"]["application/json"]["schema"]["items"] == {
+        "$ref": "#/components/schemas/SettlementHistorySummary"
+    }
+    assert set(schema["components"]["schemas"]["SettlementHistorySummary"]["properties"]) == {
+        "id",
+        "ledgerId",
+        "participantId",
+        "kind",
+        "transactionDate",
+        "confirmationOrder",
+        "cancelled",
+        "amount",
+        "originalCreditApplied",
+        "forgivenessAmount",
+    }
+    detail = schema["paths"][f"{base}/settlements/{{settlementId}}"]["get"]
+    assert detail["operationId"] == "getFinanceSettlement"
+    assert "allocations" in schema["components"]["schemas"]["CreditApplicationResponse"]["required"]
 
 
 def test_credit_application_contract_exposes_closed_intent_provenance_and_v7_recovery(

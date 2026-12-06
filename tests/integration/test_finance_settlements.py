@@ -104,7 +104,9 @@ async def test_cash_50_resolves_40_then_10_and_preserves_partial_source(
         for t in (await client.get(f"{base}/transactions")).json()["items"]
     )
     history = (await client.get(f"{base}/participants/{draft['participantId']}/settlements")).json()
-    assert history == [detail]
+    assert [(row["id"], row["kind"], row["amount"]) for row in history] == [
+        (detail["id"], "cashReceipt", detail["amount"])
+    ]
 
 
 async def test_competing_receipt_requires_reconfirmation_even_when_capacity_is_now_too_small(

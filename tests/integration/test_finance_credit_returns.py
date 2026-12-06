@@ -93,7 +93,8 @@ async def test_oldest_origins_and_return_history_survive_later_consumption(
     await return_credit(client, actor, base, credit_return(draft, "15.00"))
     assert (await client.get(f"{base}/settlements/{detail['id']}")).json() == detail
     history = (await client.get(f"{base}/participants/{draft['participantId']}/settlements")).json()
-    assert next(s for s in history if s["id"] == detail["id"]) == detail
+    row = next(s for s in history if s["id"] == detail["id"])
+    assert (row["kind"], row["amount"]) == ("creditReturn", detail["amount"])
     position = (await client.get(f"{base}/participants/{draft['participantId']}/positions")).json()[
         0
     ]

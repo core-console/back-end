@@ -1,5 +1,6 @@
 """Exact currency-aware Money values for Finance workflows."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import (
     MAX_EMAX,
@@ -98,3 +99,17 @@ def subtract_money_amounts_exact(minuend: Decimal, subtrahend: Decimal) -> Decim
         traps=[Inexact, Overflow],
     )
     return context.subtract(minuend, subtrahend)
+
+
+def allocation_amount_totals(
+    amounts: Iterable[tuple[Decimal, Decimal | None]],
+) -> tuple[Decimal, Decimal | None]:
+    """Sum recorded amounts and provide an effective total when any amount was restated."""
+    recorded_total = effective_total = Decimal(0)
+    restated = False
+    for recorded, effective in amounts:
+        recorded_total = subtract_money_amounts_exact(recorded_total, recorded.copy_negate())
+        restated |= effective is not None
+        current = recorded if effective is None else effective
+        effective_total = subtract_money_amounts_exact(effective_total, current.copy_negate())
+    return recorded_total, effective_total if restated else None

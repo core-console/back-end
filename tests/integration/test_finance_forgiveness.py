@@ -92,9 +92,14 @@ async def test_selected_forgiveness_reduces_receivable_and_reports_expense_witho
     assert (
         await client.post(f"{base}/settlements", json=command, headers=headers)
     ).json() == response.json()
-    assert (
+    [history] = (
         await client.get(f"{base}/participants/{draft['participantId']}/settlements")
-    ).json() == [detail]
+    ).json()
+    assert (history["id"], history["kind"], history["amount"]) == (
+        detail["id"],
+        "forgiveness",
+        detail["amount"],
+    )
     credit_body = {
         **repayment(draft, "80.00"),
         "selectedObligationIds": selected,

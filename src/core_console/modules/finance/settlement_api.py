@@ -36,6 +36,7 @@ from core_console.modules.finance.settlement_schemas import (
     SettlementDraftV2,
     SettlementDraftV3,
     SettlementDraftV4,
+    SettlementHistorySummary,
     SettlementPreview,
     SettlementSource,
 )
@@ -244,7 +245,12 @@ async def get_settlement(
 @router.get(
     "/participants/{participantId}/settlements",
     operation_id="listFinanceParticipantSettlements",
-    response_model=list[SettlementSource],
+    summary="List participant Settlement history summaries",
+    description=(
+        "Ordered by event date, then confirmation order. "
+        "Read each Settlement separately for its Allocations and Credit provenance."
+    ),
+    response_model=list[SettlementHistorySummary],
     responses=_READ_ERRORS,
     openapi_extra={"security": []},
 )
@@ -253,7 +259,7 @@ async def get_settlements(
     participant_id: Annotated[UUID, Path(alias="participantId")],
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
-) -> list[SettlementSource]:
+) -> list[SettlementHistorySummary]:
     return await _run_finance_workflow(
         list_participant_settlements(
             session, owner_id=actor.id, ledger_id=ledger_id, participant_id=participant_id

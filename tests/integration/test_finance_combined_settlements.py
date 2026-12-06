@@ -91,9 +91,15 @@ async def test_combined_allocates_all_cash_before_forgiveness_and_reconciles(
     assert summary["income"]["amount"] == "0.00"
     assert summary["expense"]["amount"] == "10.00"
     assert (await client.get(f"{base}/participants/{draft['participantId']}/credits")).json() == []
-    assert (
+    [history] = (
         await client.get(f"{base}/participants/{draft['participantId']}/settlements")
-    ).json() == [detail]
+    ).json()
+    assert (history["id"], history["kind"], history["amount"], history["forgivenessAmount"]) == (
+        detail["id"],
+        "combined",
+        detail["amount"],
+        detail["forgivenessAmount"],
+    )
     assert (
         await client.post(f"{base}/settlements", json=command, headers=headers)
     ).json() == created.json()

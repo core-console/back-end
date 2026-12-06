@@ -24,6 +24,7 @@ from core_console.modules.finance.models import (
     FinanceParticipant,
     FinanceTransaction,
 )
+from core_console.modules.finance.money import allocation_amount_totals
 from core_console.modules.finance.money import subtract_money_amounts_exact as subtract
 from core_console.modules.finance.queries import get_finance_account_for_update
 from core_console.modules.finance.settlement_models import FinanceCreditOrigin, FinanceSettlement
@@ -333,10 +334,17 @@ async def inspect_credit_application(
         consumption.available_after = _money(
             subtract(allocation.origin_available_before, allocation.amount), currency
         )
+    _, effective_amount = allocation_amount_totals(
+        (allocation.amount, allocation.effective_amount) for allocation, *_ in rows
+    )
+    if settlement.cancelled:
+        effective_amount = Decimal(0)
     return CreditApplicationResponse(
         id=settlement.id,
         cancelled=True if settlement.cancelled else None,
-        effectiveAmount=_money(Decimal(0), currency) if settlement.cancelled else None,
+        effectiveAmount=_money(effective_amount, currency)
+        if effective_amount is not None
+        else None,
         ledgerId=settlement.ledger_id,
         participantId=settlement.participant_id,
         selectedObligationIds=settlement.selected_obligation_ids or [],
