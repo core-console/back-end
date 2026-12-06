@@ -68,7 +68,10 @@ async def test_receive_102_against_100_explicitly_accepts_only_two_as_income(
     assert detail["incomeTransactionId"] in detail["transactionIds"]
     prefix = f"{base}/participants/{draft['participantId']}"
     assert (await client.get(f"{prefix}/credits")).json() == []
-    assert (await client.get(f"{prefix}/settlements")).json() == [detail]
+    [summary] = (await client.get(f"{prefix}/settlements")).json()
+    assert summary["id"] == detail["id"]
+    assert summary["kind"] == "cashReceipt"
+    assert summary["amount"] == {"amount": "102.00", "currency": "CNY"}
     accounts = {a["id"]: a for a in (await client.get(f"{base}/accounts")).json()}
     assert accounts[str(draft["fundingAccountId"])]["currentBalance"]["amount"] == "102.00"
     overview = (await client.get(f"{base}/overview", params={"month": "2026-10"})).json()

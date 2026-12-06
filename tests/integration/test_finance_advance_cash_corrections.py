@@ -153,7 +153,10 @@ async def test_income_receipt_keeps_income_and_links_released_credit(
     positions = (await client.get(f"{participant}/positions")).json()
     assert positions[0]["outstandingReceivables"] == money("0.00")
     assert positions[0]["availableCredits"] == origin["available"]
-    assert (await client.get(f"{participant}/settlements")).json() == [detail]
+    [summary] = (await client.get(f"{participant}/settlements")).json()
+    assert summary["id"] == detail["id"]
+    assert summary["kind"] == "cashReceipt"
+    assert summary["amount"] == money("102.00")
 
 
 async def test_newest_confirmation_releases_first_and_increasing_principal_keeps_credit(

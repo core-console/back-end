@@ -296,7 +296,10 @@ async def test_replacing_retained_credit_with_income_keeps_credit_in_history(
     assert (await client.get(f"{participant_url}/credits")).json() == [
         {**origin, "amount": money("0.00"), "available": money("0.00")}
     ]
-    assert (await client.get(f"{participant_url}/settlements")).json() == [current]
+    [summary] = (await client.get(f"{participant_url}/settlements")).json()
+    assert summary["id"] == current["id"]
+    assert summary["kind"] == "cashReceipt"
+    assert summary["amount"] == money("102.00")
 
 
 async def test_corrected_credit_keeps_oldest_origin_selection_for_later_explicit_use(

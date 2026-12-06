@@ -199,10 +199,12 @@ async def test_forgiveness_then_newest_allocation_across_cash_and_credit(
     assert position["availableCreditAfter"] == money("17.00")
     assert position["outstandingReceivablesAfter"] == money("7.00")
     detail = (await client.get(f"{base}/settlements/{applied['id']}")).json()
-    assert {**detail, "allocations": applied["allocations"]} == applied
+    original_fields = {key: value for key, value in detail.items() if key != "effectiveAmount"}
+    assert {**original_fields, "allocations": applied["allocations"]} == applied
     for original, effective in zip(applied["allocations"], detail["allocations"], strict=True):
         assert original == {k: v for k, v in effective.items() if k != "effectiveCreditApplied"}
     if newest == "credit":
+        assert detail["effectiveAmount"] == money("10.00")
         assert obligation["cashPaid"] == money("60.00")
         assert obligation["creditApplied"] == money("10.00")
         assert second.get("cashReleases", []) == []
