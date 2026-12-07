@@ -1002,10 +1002,9 @@ async def preview_advance_correction(
         intent = AdvanceCorrectionDraftV1.canonical(draft)
     if attribution:
         intent["debtorAttribution"] = attribution.model_dump(mode="json", by_alias=True)
+    plan = AdvanceCorrectionPreview.model_validate({"previewToken": "", **data})
     state = {
-        "plan": AdvanceCorrectionPreview.model_validate({"previewToken": "", **data}).model_dump(
-            mode="json", by_alias=True
-        ),
+        "plan": plan.model_dump(mode="json", by_alias=True),
         "intent": intent,
         "revision": revision,
         "accounts": [
@@ -1046,10 +1045,10 @@ async def preview_advance_correction(
             for allocation, settlement, origin in settlement_rows
         ],
     }
-    token = sha256(
+    plan.preview_token = sha256(
         json.dumps(state, sort_keys=True, separators=(",", ":"), default=str).encode()
     ).hexdigest()
-    return AdvanceCorrectionPreview.model_validate({"previewToken": token, **data})
+    return plan
 
 
 async def execute_create_advance_correction(
