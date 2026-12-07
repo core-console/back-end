@@ -213,7 +213,7 @@ def derive_account_movement_amount(
 ) -> Money:
     """Derive one account-relative movement from kind and Account Nature."""
 
-    if not economic_amount.amount.is_finite() or economic_amount.amount <= 0:
+    if economic_amount.amount <= 0:
         raise InvalidFinanceTransactionError("Economic Amount must be finite and positive.")
     is_positive = (kind == "income") == (account_nature == "asset")
     return Money(
@@ -230,7 +230,7 @@ def derive_internal_transfer_movement_amounts(
 ) -> tuple[Money, Money]:
     """Derive source and destination changes from normalized economic effects."""
 
-    if not amount.amount.is_finite() or amount.amount <= 0:
+    if amount.amount <= 0:
         raise InvalidFinanceTransactionError("Transfer amount must be finite and positive.")
     return (
         Money(
@@ -774,11 +774,7 @@ async def execute_create_finance_transaction[Result](
         raise InvalidFinanceTransactionError(
             "Economic Amount currency must match the Account currency."
         )
-    if (
-        not allocation_amount.amount.is_finite()
-        or allocation_amount.amount <= 0
-        or allocation_amount != economic_amount
-    ):
+    if allocation_amount.amount <= 0 or allocation_amount != economic_amount:
         raise InvalidFinanceTransactionError(
             "The Category Allocation must equal the complete positive Economic Amount."
         )
@@ -1005,11 +1001,7 @@ async def replace_finance_transaction[Result](
         raise InvalidFinanceTransactionError(
             "Economic Amount currency must match the Account currency."
         )
-    if (
-        not allocation_amount.amount.is_finite()
-        or allocation_amount.amount <= 0
-        or allocation_amount != economic_amount
-    ):
+    if allocation_amount.amount <= 0 or allocation_amount != economic_amount:
         raise InvalidFinanceTransactionError(
             "The Category Allocation must equal the complete positive Economic Amount."
         )
