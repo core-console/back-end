@@ -218,20 +218,23 @@ async def test_mutable_rejection_is_terminal_after_eligibility_is_restored(
         assert lookup.status_code == 200 and lookup.json()["receipt"] == receipt
 
 
-@pytest.mark.parametrize("target", ["0", "-12.30"])
 @pytest.mark.parametrize(
-    "phase",
+    ("target", "phase"),
     [
-        "admission_ack",
-        "terminal_ack",
-        "before_commit",
-        "projection",
-        "receipt",
-        "business_after_write",
-        "unknown_after_write",
-        "partial_write",
-        "response_loss",
-    ],
+        (target, phase)
+        for target in ("0", "-12.30")
+        for phase in (
+            "admission_ack",
+            "terminal_ack",
+            "before_commit",
+            "projection",
+            "receipt",
+            "business_after_write",
+            "unknown_after_write",
+            "response_loss",
+        )
+    ]
+    + [("-12.30", "partial_write")],
 )
 async def test_fault_recovery_preserves_atomic_effects_and_real_commit_outcome(
     postgres_database_url: str,
@@ -294,7 +297,7 @@ async def test_fault_recovery_preserves_atomic_effects_and_real_commit_outcome(
                 faults.setattr(api, "_to_balance_adjustment_result_response", fail_projection)
             elif phase == "receipt":
                 faults.setattr(submissions, "_receipt", fail_projection)
-            elif phase == "partial_write" and target != "0":
+            elif phase == "partial_write":
                 faults.setattr(AsyncSession, "flush", partial_write)
             elif phase == "response_loss":
                 faults.setattr(ASGITransport, "handle_async_request", drop)
@@ -303,16 +306,8 @@ async def test_fault_recovery_preserves_atomic_effects_and_real_commit_outcome(
                     await client.post(path, json=body, headers=headers)
             else:
                 reply = await client.post(path, json=body, headers=headers)
-                assert reply.status_code == (
-                    422
-                    if phase == "business_after_write"
-                    else 200
-                    if phase == "partial_write" and target == "0"
-                    else 500
-                )
-        committed = phase in ("terminal_ack", "response_loss") or (
-            phase == "partial_write" and target == "0"
-        )
+                assert reply.status_code == (422 if phase == "business_after_write" else 500)
+        committed = phase in ("terminal_ack", "response_loss")
         counts = [
             await postgres_session.scalar(select(func.count()).select_from(model))
             for model in (FinanceTransaction, FinanceAccountMovement, FinanceCategoryAllocation)
