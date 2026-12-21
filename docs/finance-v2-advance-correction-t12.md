@@ -1,15 +1,25 @@
 # Finance v2 T12 backend producer
 
+Status (2026-12-21): delivered backend slice; T21 acceptance is recorded in
+`core-console/back-end#49`. The committed OpenAPI document owns the current
+cumulative contract. Delivery-time scope and later-slice notes below are
+retained as slice history.
+
 Authority: immutable specification `e206bdd5af48a3f6b3b9b525c27fa6178220bdc7`,
 sections 4.7 and 7.1–7.2; scoped AC32, AC33, AC35 and AC40. Canonical tracker:
 [back-end#36](https://github.com/core-console/back-end/issues/36).
 
-This producer corrects original Advance facts only before downstream settlement
-activity. Any cash Allocation, forgiveness or credit application against any
-Obligation of the Advance blocks both preview and confirmation with
-`finance_advance_correction_ineligible`. It does not correct/cancel Settlements,
-release Allocations, create or consume credit, process refunds, renegotiate debt,
-or cancel an Advance. Unrelated retained credit and Settlements remain unchanged.
+Scope note (2026-12-21): this note records the original T12 slice. At T12
+delivery, this producer corrected original Advance facts only before downstream
+settlement activity, and any cash Allocation, forgiveness or credit application
+against any Obligation of the Advance blocked preview and confirmation with
+`finance_advance_correction_ineligible`. Later slices T14–T20 extended Advance
+corrections and added cancellation; the slice-limited eligibility statement
+below is historical. Use the committed OpenAPI document, current source, and
+tests for cumulative behavior. The T12 producer did not correct/cancel
+Settlements, release Allocations, create or consume credit, process refunds,
+renegotiate debt, or cancel an Advance; unrelated retained credit and Settlements
+remain unchanged.
 
 ## Contract
 

@@ -1,5 +1,10 @@
 # Finance v2 T10 producer: explicit credit application
 
+Status (2026-12-21): delivered backend slice; T21 acceptance is recorded in
+`core-console/back-end#49`. The committed OpenAPI document owns the current
+cumulative contract. Delivery-time scope and later-slice notes below are
+retained as slice history.
+
 Implements the backend producer portion of [Issue #35](https://github.com/core-console/back-end/issues/35)
 under sections 4.6, 5.7, 6 and 7.6, scoped AC21 and the application branch of AC46
 of the [immutable specification](https://github.com/core-console/back-end/blob/e206bdd5af48a3f6b3b9b525c27fa6178220bdc7/docs/finance-v2-personal-receivable-settlement-spec.md).
@@ -89,12 +94,12 @@ all retained v7 states and application records. Ordinary Account edits, manual
 entries, Balance Adjustments and Transaction replacement/deletion cannot bypass
 the managed positions or change linked application Transfers.
 
-## Remaining frontend and delivery dependencies
+## Remaining frontend and delivery dependencies (historical slice boundary)
 
-This producer candidate is uncommitted and does not establish delivered P+C
-acceptance. After separate producer approval, regenerate committed-snapshot
-validation/review evidence and deliver P through the publication harness without
-issue linkage. From that committed P, synchronize frontend OpenAPI and regenerate
+This historical slice note describes an uncommitted candidate at delivery time
+and does not establish delivered P+C acceptance. After separate producer
+approval, regenerate committed-snapshot validation/review evidence and deliver P
+through the publication harness without issue linkage. From that committed P, synchronize frontend OpenAPI and regenerate
 Fetch, TanStack Query and Zod artifacts with `pnpm api:update`.
 
 The consumer still needs explicit amount/target selection, credit-origin and
@@ -107,4 +112,5 @@ exact-P/exact-C CI plus the real scoped P+C workflow before separately authorize
 Issue #35 closure. Backend CI alone cannot establish pair acceptance.
 
 T11 credit return, credit-origin corrections, restoration and later correction
-workflows remain outside this candidate. The approved specification is unchanged.
+workflows were later delivered outside this slice. The approved specification is
+unchanged.

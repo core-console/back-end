@@ -1,9 +1,17 @@
 # Finance submission application qualification (T11)
 
-The [protocol](finance-create-submission-protocol.md) remains normative. This
-index reconciles application evidence for backend issue #24 with the completed
+Status update (2026-12-21): T11's application evidence index below is retained as
+the dated qualification record. The [protocol](finance-create-submission-protocol.md)
+remains normative; later `core-console/back-end#25` recorded completion of the
+approved single-machine cutover and `#26` recorded that the single-machine
+deployment supersedes the multi-instance rehearsal. T21 acceptance is recorded in
+`core-console/back-end#49`. Production activation remains a separate decision.
+The historical statements below that T12/T13 evidence was still pending describe
+the qualification-time boundary, not current implementation status.
+
+This index reconciles application evidence for backend issue #24 with the completed
 five-operation consumer. It neither changes the protocol nor opens the common
-T13 activation gate. Operational AC43–AC45 evidence must still join T12 at T13.
+T13 activation gate. Operational AC43–AC45 evidence was later joined by T12/T13.
 
 ## Reproducing the qualification
 

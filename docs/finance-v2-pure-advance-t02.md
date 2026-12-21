@@ -1,10 +1,16 @@
 # Finance v2 T02 backend producer contract
 
+Status (2026-12-21): delivered backend slice; T21 acceptance is recorded in
+`core-console/back-end#49`. The committed OpenAPI document owns the current
+cumulative contract. Delivery-time scope and later-slice notes below are
+retained as slice history.
+
 Product authority is the [frozen specification](finance-v2-personal-receivable-settlement-spec.md)
 at `e206bdd5af48a3f6b3b9b525c27fa6178220bdc7`, bounded by
 [Issue #28](https://github.com/core-console/back-end/issues/28). This producer
 supports one active Participant, one active Asset funding Account, one currency,
-and zero owner share. Settlement and Correction remain later slices.
+and zero owner share. Settlement and Correction were later delivered by
+subsequent slices.
 
 ## Representation and reconciliation
 
@@ -27,8 +33,9 @@ replacement/deletion return 409 `finance_linked_record_protected`. Creates retai
 that business rejection in their submission receipt. These protections cover
 Opening Balance changes as well as Movements. The original funding Account
 remains available for unrelated bookkeeping and ordinary Account edits.
-There is no Advance or Obligation edit/delete endpoint. Cancellation belongs to
-T20A/T20B, with explicit coordinated history; this slice does not implement it.
+There is no Advance or Obligation edit/delete endpoint. Cancellation was later
+delivered in T20A/T20B, with explicit coordinated history; this slice did not
+implement it.
 
 ## Public operations
 
@@ -118,8 +125,9 @@ same-key concurrency, partial writes, admission/commit acknowledgement loss, and
 committed HTTP response loss. Recovery tests observe PostgreSQL effects through
 an independent session before retry.
 
-Backend evidence establishes this producer only. Routed consumer UI, durable
+Backend evidence established this T02 producer only. Routed consumer UI, durable
 browser preparation, accessible preview/recovery, generated contract
-correspondence, producer P/consumer C delivery, and pair verification are required
-separately before Issue #28 closure. Producer publication must omit issue linkage
-while that work remains, following the issue and repository publication harness.
+correspondence, producer P/consumer C delivery, and pair verification were later
+delivered as separate gates before Issue #28 closure. Producer publication omitted
+issue linkage while that work was pending, following the issue and repository
+publication harness.

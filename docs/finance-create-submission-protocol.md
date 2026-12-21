@@ -1,10 +1,16 @@
 # Finance create-submission protocol
 
-Status: approved architecture; implementation specification; not implemented.
+Status: approved architecture and implemented backend protocol. The five create
+operations and lookup are delivered (T02 Ledger, T04 Account/Category, T06
+Transaction, T08 Balance Adjustment), application-qualified by T11, and accepted
+at T21 (`core-console/back-end#20`–`#24`, `#49`). This document remains the
+single authoritative behavioral specification; the committed OpenAPI document
+owns current wire schemas and implementation notes live under `docs/`. It was
+approved before implementation; that approval-time history is preserved in git
+history and the dated qualification notes.
 
-Decision baseline: confirmed Q1-Q29 cross-repository design. This document is
-the single authoritative specification for this change. Tracker issues and the
-frontend authority index point here; they must not maintain competing copies.
+Decision baseline: confirmed Q1-Q29 cross-repository design. Tracker issues and
+the frontend authority index point here; they must not maintain competing copies.
 
 ## Problem Statement
 
@@ -51,7 +57,8 @@ The frontend Finance interaction specification continues to own ordinary
 workflows and visual authorities. This specification supersedes its create
 failure/retry behavior and adds persistent submitted recovery records. Its
 temporary, never-submitted draft lifecycle remains unchanged. All statements
-here describe required future behavior, not capabilities already deployed.
+here describe required behavior; implementation and qualification status are
+recorded above.
 
 ## User Stories
 

@@ -1,5 +1,10 @@
 # Finance v2 T01 backend producer contract
 
+Status (2026-12-21): delivered backend slice; T21 acceptance is recorded in
+`core-console/back-end#49`. The committed OpenAPI document owns the current
+cumulative contract. Delivery-time scope and later-slice notes below are
+retained as slice history.
+
 Product authority is the [approved specification](finance-v2-personal-receivable-settlement-spec.md),
 sections 4.1 and 7.1, with AC05, AC06, and AC39 applied to the Participant-only
 scope of [Issue #27](https://github.com/core-console/back-end/issues/27).
@@ -49,6 +54,9 @@ clients must not infer idempotency or silently retry an uncertain create.
 
 ## Consumer handoff and later verification
 
+The slice boundary below records delivery-time responsibilities; T01 was later
+delivered and closed under Issue #27.
+
 The backend-generated `openapi/openapi.json` is the contract authority. Once
 producer P has been independently reviewed, approved, committed, and delivered,
 the frontend must synchronize that committed contract through `pnpm api:update`,
@@ -67,6 +75,6 @@ financial tickets must verify their own retained historical attribution and
 resolution after rename/archive, and reject archived identities for new Advances.
 No such financial workflow is implemented by this producer stage.
 
-Issue #27 remains open until both producer P and consumer C are delivered and
-pair verification is recorded. Backend-only publication must omit issue linkage,
-as specified in the issue's cross-repository delivery procedure.
+Issue #27 was later closed after both producer P and consumer C were delivered and
+pair verification was recorded. Backend-only publication omitted issue linkage, as
+specified in the issue's cross-repository delivery procedure.

@@ -137,7 +137,29 @@ The command stages source files only. It leaves the seed, historical evidence,
 and campaign results alone and does not start services or access a database.
 
 Run the database-free staging regression with
-`node --test tests/browser/stage-finance-compatibility.test.mjs`.
+`node --test tests/browser/stage-finance-compatibility.test.mjs`. The optional
+route-teardown regression (`node --test tests/browser/finance-compatibility-teardown.test.mjs`)
+uses the sibling frontend checkout's Playwright installation; set
+`FINANCE_COMPATIBILITY_TEST_SOURCE` to a seed `browser.mjs` to test that fixture
+instead of the in-file fixture.
+
+## Optional browser regressions
+
+Real browser tests are skipped unless explicitly opted in, so ordinary validation
+never requires Node, Chromium, or a frontend checkout.
+
+- `FINANCE_SUBMISSION_FRONTEND` is the absolute path to the delivered frontend
+  checkout for `tests/integration/test_finance_submission_browser.py`. See the
+  [T11 qualification note](../finance-submission-qualification-t11.md) for the
+  required revisions, contract comparison, and retained evidence.
+- `FINANCE_T14_TEST_FRONTEND`, `FINANCE_T14_TEST_NODE`, and
+  `FINANCE_T14_TEST_PNPM` enable
+  `tests/integration/test_finance_advance_cash_browser.py` for the six
+  production-preview correction scenarios. The test compares the producer and
+  consumer `openapi/openapi.json` and sets `FINANCE_T14_TEST_BACKEND` itself to
+  its loopback Uvicorn server.
+- `FINANCE_COMPATIBILITY_TEST_SOURCE` optionally supplies a seed `browser.mjs`
+  for `tests/browser/finance-compatibility-teardown.test.mjs`.
 
 ## Snapshot digest
 

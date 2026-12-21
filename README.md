@@ -7,13 +7,13 @@ justifies a specialist service.
 
 ## Prerequisites
 
-Python and uv versions are pinned by `.python-version` and
-`tool.uv.required-version` in `pyproject.toml`. Install dependencies
+Python and uv versions are pinned by `.python-version` (CPython 3.15.3) and
+`tool.uv.required-version` (uv 0.14.0) in `pyproject.toml`. Install dependencies
 deterministically:
 
 ```console
 uv python install
-uv sync --locked
+uv sync --locked --all-groups
 ```
 
 No PostgreSQL, Keycloak, Kubernetes cluster, or real network service is required
@@ -21,14 +21,15 @@ to install the project or run the unit tests. The PostgreSQL integration tests
 run only when an explicit, dedicated `TEST_DATABASE_URL` is provided.
 
 Use the pinned uv version before running project commands; uv rejects other
-versions. Python 3.14 is the supported minor release. The current toolchain and
+versions. Python 3.15 is the supported minor release. The current toolchain and
 deliberate convention choices are documented in
 [`docs/python-toolchain.md`](docs/python-toolchain.md).
 
 ## Development
 
-Copy `.env.example` to `.env` only when local overrides are needed. Never commit
-`.env` or real credentials.
+Provide the required local settings from `.env.example`: copy it to `.env` when
+needed, or supply the same variables through the process environment. Never
+commit `.env` or real credentials.
 
 Run the application:
 
@@ -47,9 +48,19 @@ Useful endpoints:
 
 - `GET /api/helloWorld`
 - `GET /api/me`
+- `GET/POST /api/users` and `PATCH /api/users/{userId}`, plus `/deactivate` and
+  `/reactivate` management actions
+- Finance v1/v2 routes under `/api/finance`: currencies, ledgers, accounts,
+  categories, overview, transactions and history, balance adjustments,
+  participants, advances, settlements, previews, corrections, cancellations,
+  and create-submission lookup at `GET /api/finance/submissions/{submissionId}`
 - `GET /health/live`
 - `GET /health/ready`
 - `/api/docs` and `/api/openapi.json`
+
+The committed OpenAPI document and `/api/docs` are the complete route and
+operation inventory. Create operations use the durable submission protocol
+documented in [`docs/finance-create-submission-protocol.md`](docs/finance-create-submission-protocol.md).
 
 The liveness endpoint reports whether the process can serve requests. Readiness
 also checks PostgreSQL. With no `DATABASE_URL`, readiness correctly returns 503;
@@ -66,7 +77,7 @@ All environment input is validated by Pydantic Settings:
 - `DATABASE_URL`: optional; when present it must use
   `postgresql+psycopg://`
 - `DATABASE_CONNECT_TIMEOUT_SECONDS`: readiness probe timeout, from 0.1 to
-  30 seconds
+  30 seconds (default 2.0)
 
 `DATABASE_URL` is held as a secret value and has no implicit host, username,
 password, or production fallback.
@@ -107,7 +118,11 @@ shutdown.
 Request-level `AsyncSession` injection is available in
 `core_console.database.dependencies`. There are no fabricated tables, generic
 repositories, CRUD bases, or SQLite fallbacks. The first real migration creates
-the users persistence schema; application startup does not run migrations.
+the users persistence schema (`20260802_01`); subsequent additive revisions build
+the Finance v1/v2 schema through
+`20261204_01_finance_settlement_cancellation`. Migrations create schema only and
+do not seed rows, fabricate submission identities, or backfill historical data.
+Application startup does not run migrations.
 
 Alembic reads the same validated `DATABASE_URL`:
 
@@ -123,9 +138,13 @@ the real model that requires it.
 ## API contract
 
 The backend owns the committed `openapi/openapi.json`. Business routes are served
-under `/api`; the contract represents that prefix as an OpenAPI server and keeps
-the frontend-compatible path `/helloWorld`. Operational health endpoints are not
-frontend business APIs and are excluded from this contract.
+under `/api` and include Hello, Users, and Finance v1/v2 routes; the contract
+represents that prefix as an OpenAPI server and keeps path keys without the
+prefix (for example `/helloWorld`, `/users`, and `/finance/...`) so consumers
+never use `/api/api/...`. Operational health endpoints are not frontend business
+APIs and are excluded from this contract. The five Finance create operations
+follow the durable submission protocol and expose their receipt and lookup
+schemas in the generated contract.
 
 Review contract changes with the backend API implementation. Consumers may sync
 an explicitly identified uncommitted backend candidate during local development;
@@ -162,6 +181,10 @@ uv run --frozen python scripts/agent_harness.py validate --base <sha> --protecte
 
 The protected harness uses the checks from `scripts/validate.py`, which run in CI:
 
+```console
+uv run --frozen python scripts/validate.py
+```
+
 1. `uv.lock` consistency
 2. Ruff formatting
 3. Ruff lint
@@ -180,12 +203,18 @@ uv run --frozen ruff check .
 ```
 
 Most tests use HTTPX's in-process ASGI transport and do not contact real networks
-or PostgreSQL. `tests/integration/test_users_postgres.py` uses real PostgreSQL
-only through `TEST_DATABASE_URL`; it never falls back to `DATABASE_URL` and
-skips locally when no safe test target is available. The test target must be a
-dedicated database with a test-marked name. CI supplies a dedicated PostgreSQL
-17.11 service database. Coverage can be added when it informs a concrete testing
-decision; there is no arbitrary repository-wide threshold.
+or PostgreSQL. `tests/integration/` uses real PostgreSQL only through
+`TEST_DATABASE_URL`; it covers migrations, Users, and Finance v1/v2 persistence,
+settlement, correction, cancellation, history, recovery, and create-submission
+regressions. It never falls back to `DATABASE_URL` and skips locally when no safe
+test target is available. The test target must be a dedicated database with a
+test-marked name. CI supplies a dedicated PostgreSQL 17.12 service database.
+Optional production-preview browser checks are skipped unless their explicit
+opt-in environment variables are documented in
+[`docs/agents/harness.md`](docs/agents/harness.md) and
+[`docs/finance-submission-qualification-t11.md`](docs/finance-submission-qualification-t11.md)
+are set. Coverage can be added when it informs a concrete testing decision; there
+is no arbitrary repository-wide threshold.
 
 ## Packaging and dependency audits
 

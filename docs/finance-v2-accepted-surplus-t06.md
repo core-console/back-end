@@ -1,5 +1,10 @@
 # Finance v2 T06 accepted surplus producer
 
+Status (2026-12-21): delivered backend slice; T21 acceptance is recorded in
+`core-console/back-end#49`. The committed OpenAPI document owns the current
+cumulative contract. Delivery-time scope and later-slice notes below are
+retained as slice history.
+
 The [approved immutable specification](https://github.com/core-console/back-end/blob/e206bdd5af48a3f6b3b9b525c27fa6178220bdc7/docs/finance-v2-personal-receivable-settlement-spec.md)
 owns product behavior. [Issue #32](https://github.com/core-console/back-end/issues/32)
 bounds this backend producer. This adds explicit Income disposition to the
@@ -87,5 +92,5 @@ It must preserve existing v1/v2 behavior and credit meaning.
 Frontend delivery C, exact-P/exact-C CI, parsed contract correspondence, routed
 production-preview Chromium/accessibility checks and real P+C financial
 acceptance remain required. Backend validation does not complete those gates or
-authorize Issue #32 closure. T07 selected scope and Settlement Corrections remain
-separate later extensions.
+authorize Issue #32 closure. T07 selected scope and Settlement Corrections were later delivered as separate
+extensions under T07 and T12–T20.

@@ -46,8 +46,10 @@
   must never fall back to or clean `DATABASE_URL`; Keycloak, Kubernetes, and
   real public networks remain outside current integration-test dependencies.
 - For ordinary changes, understand the relevant implementation and specification,
-  then run focused tests and static checks appropriate to the change. Before
-  publishing, check the final source content once; CI runs the complete suite.
+  then run focused tests and static checks appropriate to the change. The
+  deterministic gate in `scripts/validate.py` is the ordinary validation path; CI
+  also checks packaging and the isolated wheel installation. Before publishing,
+  check the final source content once; CI runs the complete suite.
 - For changes to database ownership, credentials, validation infrastructure, or
   other sensitive infrastructure, run protected validation and relevant focused
   recovery and regression tests. See `docs/agents/harness.md`.

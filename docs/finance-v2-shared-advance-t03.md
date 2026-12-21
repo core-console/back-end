@@ -1,5 +1,10 @@
 # Finance v2 shared Advance producer (T03)
 
+Status (2026-12-21): delivered backend slice; T21 acceptance is recorded in
+`core-console/back-end#49`. The committed OpenAPI document owns the current
+cumulative contract. Delivery-time scope and later-slice notes below are
+retained as slice history.
+
 This extends the [T02 producer](finance-v2-pure-advance-t02.md) for the backend
 portion of [Issue #29](https://github.com/core-console/back-end/issues/29).
 Product authority remains the frozen
@@ -121,8 +126,9 @@ use, bill repayment, or cancellation workflows.
 
 ## Consumer handoff
 
-After separate review and authorization, publish producer P through the harness
-without issue linkage. Synchronize that committed producer with frontend
+After separate review and authorization, producer P was published through the
+harness without issue linkage. Synchronize that committed producer with frontend
 `pnpm api:update` and generated Fetch/Query/Zod. Frontend implementation,
-consumer C delivery, matching P+C verification and issue closure remain separate.
-No current candidate receipt establishes delivered cross-repository acceptance.
+consumer C delivery, matching P+C verification and issue closure were later
+completed as separate gates. No slice receipt alone establishes delivered
+cross-repository acceptance.

@@ -1,11 +1,17 @@
 # Finance v2 T11 producer: return available credit
 
+Status (2026-12-21): delivered backend slice; T21 acceptance is recorded in
+`core-console/back-end#49`. The committed OpenAPI document owns the current
+cumulative contract. Delivery-time scope and later-slice notes below are
+retained as slice history.
+
 Implements the backend portion of canonical
 [front-end Issue #46](https://github.com/core-console/front-end/issues/46),
 under sections 5.7, 6 and 7.6, scoped AC22 and the return branch of AC46 of the
 [immutable specification](https://github.com/core-console/back-end/blob/e206bdd5af48a3f6b3b9b525c27fa6178220bdc7/docs/finance-v2-personal-receivable-settlement-spec.md).
 T05 is the ticket's direct blocker. T10 application remains independently usable;
-corrections involving returned credit belong to T17, with cancellation in T20.
+corrections involving returned credit were later delivered in T17, with
+cancellation in T20.
 
 ## Contract and financial effects
 
@@ -78,11 +84,12 @@ Ordinary linked Transaction edits/deletes and managed credit Account edits,
 manual entries or Balance Adjustments cannot bypass consistency. Unrelated
 Finance v1 bookkeeping remains available.
 
-## Remaining delivery and frontend dependencies
+## Remaining delivery and frontend dependencies (historical slice boundary)
 
-This uncommitted producer candidate requires independent Standards/Spec review
-and separate user approval before commit or publication. After an approved
-commit, regenerate committed-snapshot protected validation and review evidence.
+As originally written, this slice note described an uncommitted producer
+candidate requiring independent Standards/Spec review and separate user approval
+before commit or publication. After an approved commit, regenerate
+committed-snapshot protected validation and review evidence.
 Publish producer P through the backend harness **without issue linkage**; the
 canonical issue is frontend-tracked.
 
@@ -96,5 +103,5 @@ verify exact-P/exact-C CI and real scoped P+C acceptance, then obtain separate
 closure authorization through the frontend tracker workflow.
 
 Backend implementation and validation do not establish frontend acceptance or
-issue completion. T12+ corrections, specification changes and frontend edits are
-outside this producer candidate.
+issue completion. T12+ corrections, specification changes and frontend edits were
+outside that slice candidate and were later delivered separately.

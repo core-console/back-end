@@ -1,12 +1,17 @@
 # T04 Account and Category submission implementation notes
 
-This note records implementation facts for T05 and later Transaction work.
-The sole normative authority remains the
+Status (2026-12-21): delivered backend slice; T11 qualification and T21
+acceptance are recorded in the dated notes. The committed OpenAPI document owns
+the current cumulative contract. Delivery-time scope and consumer-gate notes
+below are retained as slice history.
+
+This note records implementation facts for the T04 slice, later extended for
+Transaction work. The sole normative authority remains the
 [create-submission protocol](finance-create-submission-protocol.md).
 [Backend #21](https://github.com/core-console/back-end/issues/21) scopes this slice.
-T04 extends the shared Ledger submission machinery to Account and Category creates.
-Frontend integration, Transaction and Balance Adjustment submissions, and production
-cutover belong to separate slices.
+T04 extended the shared Ledger submission machinery to Account and Category creates.
+Frontend integration, Transaction and Balance Adjustment submissions, and cutover
+were delivered in separate later slices.
 
 ## Cumulative producer boundary
 
