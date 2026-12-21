@@ -1,5 +1,10 @@
 # Finance v2 T08 producer: standalone forgiveness
 
+Status (2026-12-21): delivered backend slice; T21 acceptance is recorded in
+`core-console/back-end#49`. The committed OpenAPI document owns the current
+cumulative contract. Delivery-time scope and later-slice notes below are
+retained as slice history.
+
 Implements the backend portion of [Issue #33](https://github.com/core-console/back-end/issues/33)
 under sections 5.5 and 6 and scoped AC17/AC25 of the
 [immutable specification](https://github.com/core-console/back-end/blob/e206bdd5af48a3f6b3b9b525c27fa6178220bdc7/docs/finance-v2-personal-receivable-settlement-spec.md).
@@ -68,13 +73,14 @@ same-key replay and no duplicate Expense. Public API tests check exact balances,
 Expense, absence of fabricated cash, composition, stale previews, currency precision,
 concurrent cash/forgiveness, ownership and manual-path protections.
 
-## Remaining delivery
+## Remaining delivery (historical slice boundary)
 
-This producer candidate does not deliver the frontend entry, preview, confirmation
-or recovery UI. After separate producer approval and committed-snapshot validation,
-deliver producer P through the backend publication harness without `--issue`.
+This historical slice note did not itself deliver the frontend entry, preview,
+confirmation, or recovery UI. After separate producer approval and
+committed-snapshot validation, producer P was later delivered through the backend
+publication harness without `--issue`.
 Generate the consumer from that committed P using `pnpm api:update`, deliver C,
 and verify the scoped real Chromium/TCP/PostgreSQL workflow against exact P+C.
 Issue closure requires separate authorization and the harness's resumed publication
-at P. Combined payment and forgiveness (T09), Corrections and later tickets remain
-outside this implementation.
+at P. Combined payment and forgiveness (T09), Corrections and later tickets were later
+delivered by follow-on slices (T09–T20).

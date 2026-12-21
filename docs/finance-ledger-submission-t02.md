@@ -1,5 +1,10 @@
 # T02 Ledger submission implementation notes
 
+Status (2026-12-21): delivered backend slice; T11 qualification and T21
+acceptance are recorded in the dated notes. The committed OpenAPI document owns
+the current cumulative contract. Delivery-time scope and consumer-gate notes
+below are retained as slice history.
+
 This note describes the delivered T02 baseline. The current cumulative extension
 and producer boundary are recorded in [the T04 note](finance-account-category-submission-t04.md).
 
@@ -37,9 +42,9 @@ identity and delivery lifecycle are owned by [the harness](agents/harness.md).
 defines `finance_submissions`, with primary key `(local_user_id, submission_id)`
 and the complete canonical command in PostgreSQL JSONB. The named checks
 `ck_finance_submissions_command` and `ck_finance_submissions_outcome` admit only
-Ledger v1 commands and Ledger created/rejected outcomes. T04 must extend these
+Ledger v1 commands and Ledger created/rejected outcomes. T04 later extended these
 checks and operation-specific wire unions together through an additive migration;
-the receipt and unfinished-lookup projections also contain Ledger-only fields.
+the receipt and unfinished-lookup projections also contained Ledger-only fields.
 The normative state and outcome rules are in
 [sections 5–7](finance-create-submission-protocol.md#5-backend-durable-schema-and-states).
 

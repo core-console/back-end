@@ -4,7 +4,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import cast
 from uuid import UUID
 
 from sqlalchemy import and_, case, func, select
@@ -503,4 +502,4 @@ async def get_earliest_finance_account_transaction_date(
             FinanceTransaction.is_effective(),
         )
     )
-    return cast(date | None, await session.scalar(statement))
+    return await session.scalar(statement)

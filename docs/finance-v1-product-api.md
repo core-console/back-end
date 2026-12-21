@@ -1,12 +1,15 @@
 # Finance v1 Product and API Specification
 
-Status: review draft
-
-The approved [Finance create-submission protocol](finance-create-submission-protocol.md)
-defines the planned cross-repository create/recovery change. For that change it
-supersedes the five create response shapes and adds submission headers, receipts,
-and lookup; existing financial semantics and non-create operations remain here.
-The protocol is specified, not yet implemented.
+Status: implemented Finance v1 product and API contract. The
+[Finance create-submission protocol](finance-create-submission-protocol.md) is
+also implemented (T02/T04/T06/T08; T11 qualification; accepted at T21) and
+supersedes the five create response shapes: those creates now require submission
+headers, return durable receipts, and support lookup. Existing financial
+semantics and non-create operations remain as specified here. Finance v2
+Personal Receivable & Settlement is an additive extension specified in
+[`finance-v2-personal-receivable-settlement-spec.md`](finance-v2-personal-receivable-settlement-spec.md),
+not a replacement for v1. The route table below lists the v1 operations; the
+committed OpenAPI document is authoritative for the complete cumulative contract.
 
 ## 1. Purpose
 

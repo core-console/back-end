@@ -1,5 +1,10 @@
 # Finance v2 T09 producer: combined repayment and forgiveness
 
+Status (2026-12-21): delivered backend slice; T21 acceptance is recorded in
+`core-console/back-end#49`. The committed OpenAPI document owns the current
+cumulative contract. Delivery-time scope and later-slice notes below are
+retained as slice history.
+
 Implements the backend portion of [Issue #34](https://github.com/core-console/back-end/issues/34)
 under sections 5.5 and 6 and scoped AC15/AC16 of the
 [immutable specification](https://github.com/core-console/back-end/blob/e206bdd5af48a3f6b3b9b525c27fa6178220bdc7/docs/finance-v2-personal-receivable-settlement-spec.md).
@@ -83,9 +88,9 @@ upgrade, rollback after linked cash and Expense writes, admission/terminal commi
 acknowledgement loss, committed-response loss observed independently, restart,
 same-key replay, concurrency, exact currencies and linked consistency protections.
 
-## Remaining delivery and frontend dependency
+## Remaining delivery and frontend dependency (historical slice boundary)
 
-This uncommitted producer candidate does not deliver the frontend workflow.
+This historical slice note did not itself deliver the frontend workflow.
 After separate producer approval and committed-snapshot validation, deliver P
 through the publication harness without issue linkage. From that committed P,
 run frontend `pnpm api:update` to synchronize OpenAPI and regenerate Fetch,
@@ -96,5 +101,6 @@ recovery, with stale-preview renewal kept separate from original-command retry.
 Deliver reviewed C separately, verify exact-P/exact-C CI and the real scoped
 Chromium/TCP/PostgreSQL pair, and only then seek separately authorized Issue #34
 closure. Neither this candidate nor backend validation establishes delivered
-P+C acceptance. T10, credit application/return and Correction workflows remain
-outside this implementation. The approved product specification is unchanged.
+Pair acceptance and publication gates were later completed; T10, credit
+application/return and Correction workflows were later delivered by follow-on
+slices. The approved product specification is unchanged.

@@ -1,9 +1,18 @@
 # Finance v2 cash repayment amount Correction (T13)
 
+Status (2026-12-21): delivered backend slice; T21 acceptance is recorded in
+`core-console/back-end#49`. The committed OpenAPI document owns the current
+cumulative contract. Delivery-time scope and later-slice notes below are
+retained as slice history.
+
 Backend producer for [Issue #37](https://github.com/core-console/back-end/issues/37),
 bounded by the approved Finance v2 specification, sections 7.3 and 7.6;
 scoped acceptance criteria AC31, AC40 and AC45. The specification is unchanged.
-This note describes the producer contract, not delivered frontend or pair acceptance.
+This note describes the original T13 cash-repayment amount Correction slice and
+retains its delivery-time boundaries as history; later T14–T20 slices extended
+corrections and cancellations. Use the committed OpenAPI document, current
+source, and tests for cumulative behavior. T13 did not itself establish delivered
+frontend or pair acceptance.
 
 ## Preview and confirmation
 
@@ -101,9 +110,10 @@ requires a fresh complete preview and deliberate confirmation with a new submiss
 This slice accepts standard cash-only receipts, including unconsumed retained credit
 and explicitly accepted surplus. Forgiveness-containing Settlements, credit-application
 and credit-return Settlements, and receipt origins with applied/returned credit return
-`finance_settlement_correction_ineligible`. Their full coordinated lifecycle belongs
-to later approved slices. Receiving-Account/date/attribution correction, Advance
-after-settlement correction and cancellation are outside T13.
+`finance_settlement_correction_ineligible`. Their full coordinated lifecycle was
+later delivered by approved slices (T14–T20). Receiving-Account/date/attribution
+correction, Advance after-settlement correction and cancellation were later
+delivered outside T13.
 
 History retains actor, reason, immutable per-Settlement revision, confirmation time
 and complete before/after consequences. Migration `20261102_01` preserves populated
@@ -116,4 +126,4 @@ currency/large Money, ownership and bypass boundaries, rollback/commit-acknowled
 faults, independently observed committed-response loss, lookup/retry and races.
 Protected harness validation and independent Standards/Spec reports bind the final
 candidate separately. Frontend delivery, exact P+C acceptance, publication and issue
-closure remain subsequent separately authorized work.
+closure were later completed as separately authorized work.

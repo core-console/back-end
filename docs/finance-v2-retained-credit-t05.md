@@ -1,10 +1,15 @@
 # Finance v2 T05 retained credit producer
 
+Status (2026-12-21): delivered backend slice; T21 acceptance is recorded in
+`core-console/back-end#49`. The committed OpenAPI document owns the current
+cumulative contract. Delivery-time scope and later-slice notes below are
+retained as slice history.
+
 The [immutable approved specification](https://github.com/core-console/back-end/blob/e206bdd5af48a3f6b3b9b525c27fa6178220bdc7/docs/finance-v2-personal-receivable-settlement-spec.md)
 owns product behavior; [Issue #31](https://github.com/core-console/back-end/issues/31)
 bounds this producer slice. This extends the [T04 Settlement](finance-v2-cash-repayments-t04.md)
-with explicit receipt-backed credit. Income disposition, selected Obligations,
-forgiveness, credit application/return and Corrections remain later work.
+with explicit receipt-backed credit. Income disposition, selected Obligations, forgiveness, credit application/return
+and Corrections were later delivered by T06–T20.
 
 ## Versioned Settlement contract
 

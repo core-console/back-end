@@ -82,7 +82,7 @@ class JsonFormatter(logging.Formatter):
                 ):
                     payload[name] = value
 
-            if record.exc_info is not None:
+            if isinstance(record.exc_info, tuple):
                 payload["exception"] = self.formatException(record.exc_info)
 
             return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)

@@ -96,6 +96,7 @@ async def test_unexpected_error_is_logged_without_leaking_to_client(
     assert len(records) == 1
     assert getattr(records[0], "request_id", None) == "unexpected-error-request"
     assert records[0].exc_info is not None
+    assert isinstance(records[0].exc_info, tuple)
     assert isinstance(records[0].exc_info[1], RuntimeError)
     assert "sensitive implementation detail" in str(records[0].exc_info[1])
     assert get_request_id() is None

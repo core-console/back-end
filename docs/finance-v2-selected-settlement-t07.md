@@ -1,5 +1,10 @@
 # Finance v2 T07 selected repayment candidate
 
+Status (2026-12-21): delivered backend slice; T21 acceptance is recorded in
+`core-console/back-end#49`. The committed OpenAPI document owns the current
+cumulative contract. Delivery-time scope and later-slice notes below are
+retained as slice history.
+
 Authority: [frontend issue 45](https://github.com/core-console/front-end/issues/45)
 and the unchanged specification at
 `e206bdd5af48a3f6b3b9b525c27fa6178220bdc7`, sections 5.4, 5.6 and 7.5.
@@ -41,8 +46,8 @@ real Chromium/TCP test server using this backend's guarded PostgreSQL fixture.
 Run it only after other PostgreSQL tests finish; it resets the same dedicated
 test target. See the frontend T07 note for commands.
 
-This is an uncommitted producer candidate based on
-`1c849355f7c94ff6cb4b53fb5874cf8f8f392e0e`. It supplies local consumer contract
-alignment, not a delivered producer P. Committed-P synchronization, both exact-SHA
-CI jobs, publication receipts and delivered P+C acceptance remain separate gates.
-No issue closure or production activation is implied.
+This note recorded an uncommitted T07 producer candidate based on
+`1c849355f7c94ff6cb4b53fb5874cf8f8f392e0e`. It supplied local consumer contract
+alignment, not delivered producer P. Committed-P synchronization, both exact-SHA
+CI jobs, publication receipts and delivered P+C acceptance were later completed
+as separate gates. No issue closure or production activation was implied.

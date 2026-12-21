@@ -1,17 +1,28 @@
 # Finance cutover prerequisite assessment (T12)
 
-**Operational qualification: BLOCKED.** No deployment environment, topology,
-operations owner, or approved read-only access has been designated. Actual
-serving admission state is unknown. T12 issue #25 remains OPEN; the common
-activation gate remains CLOSED. This document is an incomplete prerequisite
-assessment, not an executable deployment runbook or T12 completion evidence.
+**Historical assessment — superseded by later delivery.** This document was
+written while no deployment environment, topology, operations owner, or approved
+read-only access had been designated, and records the resulting BLOCKED
+operational qualification and B1–B8 prerequisites as dated evidence. It is not an
+executable deployment runbook and does not claim production activation.
+
+**Status update (2026-12-21):** `core-console/back-end#25` later recorded that the
+approved single-machine cutover was completed: the existing PostgreSQL database
+was backed up, migrated to Alembic `20261204_01` with existing data preserved,
+and verified with accepted Backend `79a99e4a` and Frontend `aabcfc23`.
+`core-console/back-end#26` recorded that the approved single-machine deployment
+supersedes the multi-instance cutover rehearsal while financial consistency
+safeguards remain in force; once keyed writes begin, rollback must preserve keyed
+enforcement. T21 acceptance is recorded in `core-console/back-end#49`.
+Production activation remains a separate decision. The historical text below
+retains its earlier issue-open/gate-closed wording only as dated evidence.
 
 The [protocol, section 16](finance-create-submission-protocol.md#16-migration-cutover-and-rollback)
-is normative. [T12](https://github.com/core-console/back-end/issues/25) requires
+is normative. [T12](https://github.com/core-console/back-end/issues/25) required
 an environment-specific executable procedure validated by real topology and
 safe read-only operational checks. [T13](https://github.com/core-console/back-end/issues/26)
-owns the later authorized rehearsal and common activation gate. Neither ticket
-nor this assessment authorizes production operations.
+owned the later authorized rehearsal and common activation gate. Neither ticket
+nor this assessment authorized production operations by itself.
 
 ## Evidence that is available
 

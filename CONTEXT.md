@@ -139,3 +139,59 @@ its movement currency, with no implicit uncategorized remainder.
 
 **Split Transaction**:
 An Income or Expense represented by more than one Category Allocation.
+
+## Finance v2 (Personal Receivable & Settlement)
+
+These concepts extend Finance v1 as specified in
+[`finance-v2-personal-receivable-settlement-spec.md`](docs/finance-v2-personal-receivable-settlement-spec.md);
+they do not replace v1 vocabulary.
+
+**Participant**:
+A private external-person identity within one Finance Ledger. It is not a Local
+User or a balancing Finance Account. Participants are archived, never deleted,
+so stable attribution and history survive.
+
+**Advance**:
+One funded event with one funding Finance Account, one currency, calendar date,
+optional note, owner share, and participant shares whose sum equals the funded
+total. A pure Advance has zero owner share. It creates one Obligation per
+participant share.
+
+**Obligation**:
+One Participant's attributed principal from one Advance in its currency,
+tracking corrected principal, effective cash payment, forgiveness, credit
+application, and outstanding remainder.
+
+**Settlement**:
+A resolution event for one Participant in one Ledger and currency. It can record
+cash repayment, forgiveness, retained or accepted surplus/credit, credit return,
+or credit application; confirmed results retain immutable evidence.
+
+**Allocation**:
+The portion of a Settlement that resolves a particular Obligation and whether
+its effect is cash payment, forgiveness, or credit application. Effective
+Allocations cannot exceed corrected principal or reuse the same cash/credit.
+
+**Forgiveness**:
+Explicit waiver of an Obligation amount without fabricating cash. It is a
+Settlement resolution distinct from payment.
+
+**Participant Credit**:
+A Liability owed back to a Participant from retained or unallocated receipts,
+credit released by a Correction, or restored credit. Credits keep their origins,
+applications, returns, and corrections and are shown separately from debt.
+
+**Accepted Surplus**:
+Actual receipt amount above selected debt that is explicitly classified as
+Income. It is distinct from Participant Credit and requires its own
+classification.
+
+**Correction**:
+A traceable change to incorrect recorded facts that preserves the original
+record and reason, updates affected effective Allocations and financial effects
+consistently, and exposes before/after consequences. It is not a merchant refund
+or later renegotiation.
+
+**Cancellation**:
+A traceable reversal of a confirmed Advance or Settlement under the Correction
+evidence rules. Confirmed records are never hard-deleted or silently rewritten.

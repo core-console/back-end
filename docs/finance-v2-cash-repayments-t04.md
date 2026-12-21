@@ -1,11 +1,16 @@
 # Finance v2 T04 cash repayment producer
 
+Status (2026-12-21): delivered backend slice; T21 acceptance is recorded in
+`core-console/back-end#49`. The committed OpenAPI document owns the current
+cumulative contract. Delivery-time scope and later-slice notes below are
+retained as slice history.
+
 The [approved specification](finance-v2-personal-receivable-settlement-spec.md)
 at `e206bdd5af48a3f6b3b9b525c27fa6178220bdc7` is the product authority;
 [issue #30](https://github.com/core-console/back-end/issues/30) bounds this slice.
 This command records one Participant's cash receipt against accumulated eligible
 debt. Selected subsets, forgiveness, surplus dispositions, credit operations and
-Corrections belong to later commands.
+Corrections were later delivered by subsequent slices (T05–T20).
 
 ## HTTP and command boundary
 
@@ -99,5 +104,5 @@ This is backend producer work. After separately authorized producer delivery,
 synchronize that committed revision through frontend `pnpm api:update`, then
 implement and review the generated-client consumer and verify matching P+C.
 Backend tests and local receipts do not establish delivered UI or pair acceptance.
-Issue #30 remains open until those separately authorized delivery/closure gates
-are satisfied through the repository harness.
+Issue #30 was later closed after those separately authorized delivery and
+closure gates were satisfied through the repository harness.

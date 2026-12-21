@@ -1,5 +1,10 @@
 # Balance Adjustment create submissions (T08)
 
+Status (2026-12-21): delivered backend slice; T11 qualification and T21
+acceptance are recorded in the dated notes. The committed OpenAPI document owns
+the current cumulative contract. Delivery-time scope and consumer-gate notes
+below are retained as slice history.
+
 This note records durable implementation facts for
 [T08 / Issue #23](https://github.com/core-console/back-end/issues/23).
 The [create-submission protocol](finance-create-submission-protocol.md) owns the
@@ -63,5 +68,5 @@ the common owner/key namespace, owner-consistent Ledger retention and immutable
 evidence. Downgrade refuses while any unfinished or terminal Adjustment binding
 exists; preserve enforcement and repair forward. Replacement, deletion, archive
 and unarchive stay outside the submission protocol. Browser Adjustment recovery
-and common integration/cutover qualification remain separate work; this backend
-slice does not authorize production activation.
+and common integration/cutover qualification were later delivered separately;
+this backend slice did not authorize production activation.

@@ -1,13 +1,20 @@
 # Finance v2 — Personal Receivable & Settlement
 
-Status: approved authoritative product specification; all product decisions and
-AC01–AC48 are frozen. Independent review verdict: PASS WITH NON-BLOCKING NOTES.
-This approval does not authorize ticket publication or implementation.
+Status (2026-12-21): approved authoritative product specification; all product
+decisions and AC01–AC48 are frozen. Independent review verdict: PASS WITH
+NON-BLOCKING NOTES. Backend implementation slices T01–T20 are delivered and T21
+qualification was accepted by the owner (`core-console/back-end#49`: Backend
+`79a99e4a`, Frontend `aabcfc23`, AC01–AC48 coverage complete). Production
+activation remains a separate decision. The committed OpenAPI document owns the
+current wire contract; see the [v1 status](finance-v1-product-api.md) and the
+[create-submission protocol](finance-create-submission-protocol.md).
 
 This document specifies the first release of Personal Receivable & Settlement
 within Finance v2. It does not rename or replace the existing Finance v1 release.
-It is an approved documentation-only product specification, not implementation
-authorization or a statement that these capabilities exist today.
+
+Historical approval status (preserved as dated evidence): at approval this was a
+documentation-only product specification; approval did not itself authorize
+ticket publication, implementation, or assert deployed availability.
 
 ## 1. Problem Statement
 
