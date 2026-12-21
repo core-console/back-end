@@ -1,5 +1,113 @@
 # Python toolchain assessment
 
+## December 2026 refresh assessment
+
+Assessed against upstream stable releases on 2026-12-21. This section records
+the current toolchain; the October and November 2026 sections below are retained
+as dated historical evidence.
+
+### Current pins and upgrades
+
+Local development and CI now use CPython 3.15.3 and uv 0.14.0. Python 3.15.3
+(released 2026-12-08) is the current stable 3.15 maintenance release and replaces
+the 3.14.10 baseline. `.python-version` pins 3.15.3, `requires-python` is
+`>=3.15,<3.16`, and mypy targets Python 3.15. This is an application with one
+tested runtime, so it does not claim compatibility with untested 3.14 or 3.16
+interpreters. Python 3.14.11 also shipped on 2026-12-08 for the previous minor,
+but 3.15.3 is the current stable line and every pinned direct dependency declares
+Python 3.10+ or 3.11+ support and publishes Python 3.15 wheels where native
+wheels are used. The existing non-FIPS supported deployment scope is unchanged;
+FIPS-enabled deployments remain unsupported pending actual serving-runtime
+verification.
+
+uv 0.14.0 (released 2026-12-17) replaces 0.13.7 and is pinned by
+`tool.uv.required-version` and the CI setup-uv `version`. Reviewed breaking
+changes: content-addressed caching is now the default; Windows and macOS use the
+system certificate store by default (a clean Windows sync succeeded); package
+index download size limits are enforced; lowering a lockfile revision requires
+`--refresh` (the existing revision 5 lockfile remains valid); inline-script
+lockfiles require locking under `UV_LOCKED`/`UV_FROZEN` (not used here); and
+several deprecated flags/settings were removed (none used by this project).
+`uv.lock` was regenerated with uv 0.14.0 and keeps lockfile version 1, revision
+5.
+
+Pinned direct dependency versions were updated to the latest stable releases
+checked on 2026-12-21; all pins remain exact:
+
+| Component | Before | After |
+| --- | --- | --- |
+| CPython (`.python-version`) | 3.14.10 | 3.15.3 |
+| uv (`tool.uv.required-version`) | 0.13.7 | 0.14.0 |
+| Hatchling (build backend) | 1.32.4 | 1.33.0 |
+| Build constraints | packaging 26.3, pathspec 1.1.1, pluggy 1.6.0, tomlkit 0.15.1, trove-classifiers 2026.9.21.13 | packaging 26.4, pathspec 1.1.1, pluggy 1.7.0, tomlkit 0.15.3, trove-classifiers 2026.9.21.13 |
+| Alembic | 1.20.0 | 1.20.1 |
+| FastAPI | 0.142.2 | 0.168.3 |
+| Psycopg (`psycopg[binary]`) | 3.3.6 | 3.3.10 |
+| Pydantic | 2.13.5 | 2.14.4 |
+| Pydantic Settings | 2.15.0 | 2.16.4 |
+| SQLAlchemy (`asyncio` extra) | 2.1.2 | 2.1.10 |
+| Starlette | 1.7.0 | 1.11.2 |
+| Uvicorn | 0.54.0 | 0.58.0 |
+| AnyIO | 4.15.1 | 4.16.0 |
+| HTTPX | 0.28.1 | 0.29.0 |
+| mypy | 2.4.0 | 2.5.0 |
+| pytest | 9.1.1 | 9.2.0 |
+| Ruff | 0.16.10 | 0.17.8 |
+| CI PostgreSQL service | 17.11 | 17.12 |
+| CI setup-uv action | v10.2.0 | v10.4.2 (with explicit uv 0.14.0) |
+
+Transitive lock changes followed the pins: pydantic-core 2.46.5 → 2.50.5,
+ast-serialize 0.11.2 → 0.13.1, librt 0.16.0 → 0.17.0, and mypy-extensions
+1.1.0 → 1.2.0. The main resolution still records packaging 26.3 and pluggy 1.6.0
+as transitive dependencies; the newer versions above constrain only Hatchling's
+separate build-isolation environment.
+
+### Compatibility review and contract
+
+FastAPI 0.168.3, Pydantic 2.14.4, and Starlette 1.11.2 generate an OpenAPI
+document byte-for-byte identical to the committed snapshot: generated output is
+649,156 bytes with SHA-256
+`9f77929ed47ebe14cf8d46a7cd017fe53b53f7a1992b7a71798b093da349dc9a`, matching
+`openapi/openapi.json` from implementation baseline `e596c29`. No public-contract
+drift or consumer coordination is required. SQLAlchemy 2.1.10 now types a scalar
+`min(date)` result directly, so the redundant `cast` in
+`core_console.modules.finance.queries` was removed. Alembic 1.20.1 and Psycopg
+3.3.10 are patch-compatible; migration history, constraints, and migration
+semantics are unchanged. mypy 2.5.0 typeshed updates required narrowing
+`LogRecord.exc_info` in JSON logging and the test assertion on the same tuple.
+pytest 9.2.0 replaced the private `Item._nodeid` storage with a structured
+`Item._id: NodeId`; the diagnostic redaction hook now assigns a parsed `NodeId`
+and preserves existing redaction behavior. Ruff 0.17.8's B010 rule replaced a
+constant-attribute `setattr` call with direct assignment. HTTPX 0.29.0 only
+raises its minimum supported Python version to 3.10 for this project's use.
+
+### Deferred upgrades
+
+No direct Python dependency upgrade was deferred; every pinned direct dependency
+is at its latest stable release checked on 2026-12-21. PostgreSQL major versions
+18 and 19 are deferred because changing the database major is a separate
+database upgrade and migration-validation project; CI remains on the supported
+17 line with the current 17.12 patch. Free-threaded CPython and OpenSSL FIPS
+mode remain out of scope for the existing supported deployment boundary.
+
+### Verification and security
+
+`uv audit --locked --python-platform windows` and
+`uv audit --locked --python-platform linux` were run with uv 0.14.0 on
+2026-12-21. Both returned zero vulnerabilities and zero adverse statuses across
+39 resolved packages (build constraints are resolved separately during build
+isolation). In uv 0.14.0 the audit command and JSON output still emit
+experimental-feature warnings; they are used explicitly for maintenance without
+enabling project-wide preview features, and their output schema is not a
+validation contract. No advisory suppression is configured.
+
+The authoritative acceptance path remains the protected repository harness
+described in [`agents/harness.md`](agents/harness.md): lock consistency,
+format/lint, strict typing, the full unit and guarded PostgreSQL suite, and
+deterministic OpenAPI drift. CI additionally builds the sdist and wheel from
+`--no-sources`, installs the hash-verified runtime requirements outside the
+checkout, and runs the isolated installation check.
+
 ## November 2026 security update
 
 Local development and CI use uv 0.13.7 and CPython 3.14.10 through the

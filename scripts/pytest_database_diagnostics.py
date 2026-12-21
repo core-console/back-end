@@ -13,6 +13,7 @@ from _pytest._code.code import ExceptionRepr
 from _pytest._io import TerminalWriter, saferepr
 from _pytest.assertion import pytest_assertrepr_compare as stock_assertrepr_compare
 from _pytest.junitxml import xml_key
+from _pytest.nodeid import NodeId
 
 from scripts.database_diagnostics import DatabaseRedactor
 
@@ -253,7 +254,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 def pytest_itemcollected(item: pytest.Item) -> None:
     # Pytest exposes no nodeid setter. Scrub sensitive IDs before cacheprovider
     # or terminal listeners see them, leaving ordinary test IDs unchanged.
-    item._nodeid = item.config.stash[DIAGNOSTICS].nodeid(item.nodeid)
+    item._id = NodeId.parse(item.config.stash[DIAGNOSTICS].nodeid(item.nodeid))
 
 
 def _redact_report(
