@@ -7,12 +7,12 @@ below are retained as slice history.
 
 This note records durable implementation facts for
 [T06 / Issue #22](https://github.com/core-console/back-end/issues/22). The
-[create-submission protocol](finance-create-submission-protocol.md) is the
+[create-submission protocol](../../finance-create-submission-protocol.md) is the
 normative contract; backend-generated OpenAPI documents the wire schemas.
 
 `POST /api/finance/ledgers/{ledgerId}/transactions` accepts the closed v1 command
 union `income | expense | internalTransfer`, all under `createFinanceTransaction`.
-Its submission headers follow [protocol section 3](finance-create-submission-protocol.md#3-identity-headers-and-user-binding).
+Its submission headers follow [protocol section 3](../../finance-create-submission-protocol.md#3-identity-headers-and-user-binding).
 The receipt union is `created | rejected`, with a required target Ledger UUID.
 Created receipts return HTTP 201 and identify a `transaction` UUID without a
 Transaction or Account snapshot. Rejected receipts retain the original business
@@ -36,7 +36,7 @@ retain a positive transfer amount between distinct Accounts in one currency and
 retain allocation amount/Category/defaults, array order, transfer source and
 destination roles, exact civil dates, and normalized UUIDs/notes. Notes are
 trimmed; omitted, blank and null match. See the complete field inventory and
-normalization rules in [protocol section 4](finance-create-submission-protocol.md#4-versioned-canonical-command).
+normalization rules in [protocol section 4](../../finance-create-submission-protocol.md#4-versioned-canonical-command).
 
 The existing shared `finance_submissions` binding, owner/key namespace,
 admission commit, row serialization, lookup, retention and immutable evidence
@@ -61,9 +61,9 @@ requires recovery from durable evidence rather than an assumption of rollback.
 The 250 ms transaction-local lock timeout applies to admission,
 submission-row and Finance locks. It bounds each acquisition, not total request
 duration. Generic contention/recovery classification, Q29 proof and lookup rules
-are defined in [protocol sections 6-10](finance-create-submission-protocol.md#6-admission-replay-execution-and-contention-ordering),
-including [Q29](finance-create-submission-protocol.md#9-q29-definitive-pre-admission-command-validation-rejection)
-and [authenticated lookup](finance-create-submission-protocol.md#10-authenticated-lookup).
+are defined in [protocol sections 6-10](../../finance-create-submission-protocol.md#6-admission-replay-execution-and-contention-ordering),
+including [Q29](../../finance-create-submission-protocol.md#9-q29-definitive-pre-admission-command-validation-rejection)
+and [authenticated lookup](../../finance-create-submission-protocol.md#10-authenticated-lookup).
 
 T06 excludes Balance Adjustment submission commands, receipts, lookup variants
 and durable `noChange`. Replacement, deletion, archive and unarchive also receive
@@ -83,5 +83,5 @@ recalculate its delta after later balance changes. Adjustment success is HTTP
 200 rather than ordinary-create HTTP 201; the shared POST renderer's 201 default
 cannot be reused unchanged. Extend the cumulative command, receipt, error,
 lookup and persistence constraints coherently under
-[protocol sections 2](finance-create-submission-protocol.md#2-covered-operations-and-entry-points)
-and [7](finance-create-submission-protocol.md#7-immutable-receipt-and-operation-specific-constraints).
+[protocol sections 2](../../finance-create-submission-protocol.md#2-covered-operations-and-entry-points)
+and [7](../../finance-create-submission-protocol.md#7-immutable-receipt-and-operation-specific-constraints).

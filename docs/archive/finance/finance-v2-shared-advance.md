@@ -5,7 +5,7 @@ Status (2026-12-21): delivered backend slice; T21 acceptance is recorded in
 cumulative contract. Delivery-time scope and later-slice notes below are
 retained as slice history.
 
-This extends the [T02 producer](finance-v2-pure-advance-t02.md) for the backend
+This extends the [T02 producer](finance-v2-pure-advance.md) for the backend
 portion of [Issue #29](https://github.com/core-console/back-end/issues/29).
 Product authority remains the frozen
 [Finance v2 specification at e206bdd5](https://github.com/core-console/back-end/blob/e206bdd5af48a3f6b3b9b525c27fa6178220bdc7/docs/finance-v2-personal-receivable-settlement-spec.md),
@@ -83,7 +83,7 @@ The shared source returns `transactionIds` for all linked financial effects and
 confirmation timestamp, note, total and owner share. The original T02 source
 continues to return its singular `transactionId` and `obligation`. Obligation
 projections retain principal, cash-paid, forgiven, credit-applied and remaining;
-resolution components start at zero. The [T04 cash repayment workflow](finance-v2-cash-repayments-t04.md)
+resolution components start at zero. The [T04 cash repayment workflow](finance-v2-cash-repayments.md)
 derives cash-paid and remaining from retained Allocations. Totals are derived exactly from
 owner share and Obligation principals. Existing financial position includes
 receivable Accounts once; composition never adds a second balance authority.

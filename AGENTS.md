@@ -78,4 +78,5 @@ Issues and PRDs are tracked in GitHub Issues. See `docs/agents/issue-tracker.md`
 
 ### Domain docs
 
-This repository uses a single-context domain-doc layout. See `docs/agents/domain.md`.
+This repository uses a single-context domain-doc layout: read `CONTEXT.md` and
+`docs/adr/` before changing domain behavior. See `docs/agents/domain.md`.

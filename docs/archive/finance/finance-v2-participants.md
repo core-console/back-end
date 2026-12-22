@@ -5,7 +5,7 @@ Status (2026-12-21): delivered backend slice; T21 acceptance is recorded in
 cumulative contract. Delivery-time scope and later-slice notes below are
 retained as slice history.
 
-Product authority is the [approved specification](finance-v2-personal-receivable-settlement-spec.md),
+Product authority is the [approved specification](../../finance-v2-personal-receivable-settlement-spec.md),
 sections 4.1 and 7.1, with AC05, AC06, and AC39 applied to the Participant-only
 scope of [Issue #27](https://github.com/core-console/back-end/issues/27).
 This note describes the producer integration choices; it does not extend the

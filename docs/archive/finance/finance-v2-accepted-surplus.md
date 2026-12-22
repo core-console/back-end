@@ -40,7 +40,7 @@ Preview adds `acceptedSurplus`, its complete `categoryAllocations`, and unchange
 receipt, per-Obligation cash Allocations and remaining debt fields show the complete
 result. A positive surplus and matching classification are required; a receipt
 without surplus uses the existing principal repayment contract. The generated
-[OpenAPI](../openapi/openapi.json) is authoritative for wire details.
+[OpenAPI](../../../openapi/openapi.json) is authoritative for wire details.
 
 ## Financial result and protection
 

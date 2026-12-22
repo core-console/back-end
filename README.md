@@ -1,130 +1,91 @@
 # Core Console backend
 
-Core Console's main backend is a modular FastAPI application. Frontend business
-requests enter here first. The initial system is deliberately a modular monolith:
-ordinary CRUD, queries, and business workflows belong here until a concrete need
-justifies a specialist service.
+Core Console's main backend is a modular FastAPI application. Frontend business requests enter here
+first. It is a modular monolith: ordinary CRUD, queries, and workflows stay here until a concrete
+need justifies a specialist service. PostgreSQL is the only persistence target.
 
 ## Prerequisites
 
-Python and uv versions are pinned by `.python-version` (CPython 3.15.3) and
-`tool.uv.required-version` (uv 0.14.0) in `pyproject.toml`. Install dependencies
-deterministically:
+Python and uv are pinned by `.python-version` (CPython 3.15.3) and `tool.uv.required-version` (uv
+0.14.0) in `pyproject.toml`:
 
 ```console
 uv python install
 uv sync --locked --all-groups
 ```
 
-No PostgreSQL, Keycloak, Kubernetes cluster, or real network service is required
-to install the project or run the unit tests. The PostgreSQL integration tests
-run only when an explicit, dedicated `TEST_DATABASE_URL` is provided.
+No PostgreSQL, Keycloak, Kubernetes, or network service is needed for install or unit tests;
+integration tests need a dedicated `TEST_DATABASE_URL`. See
+[`docs/python-toolchain.md`](docs/python-toolchain.md) for pins, boundaries, and audits.
 
-Use the pinned uv version before running project commands; uv rejects other
-versions. Python 3.15 is the supported minor release. The current toolchain and
-deliberate convention choices are documented in
-[`docs/python-toolchain.md`](docs/python-toolchain.md).
+## Development quickstart
 
-## Development
-
-Provide the required local settings from `.env.example`: copy it to `.env` when
-needed, or supply the same variables through the process environment. Never
-commit `.env` or real credentials.
-
-Run the application:
+Copy `.env.example` to `.env` or supply the variables through the environment; never commit `.env`
+or real credentials. Run the local development entrypoint (automatic reload; application middleware
+owns request logging):
 
 ```console
 uv run start
 ```
 
-This is the local development entrypoint and enables automatic reload. HTTP
-access completion logging is owned by the application Middleware, so this entry
-point disables Uvicorn's duplicate access log. This also prevents raw Query
-Strings and successful health probes from appearing in Uvicorn access output.
-Uvicorn lifecycle and server-error logging remain enabled as the final server
-boundary.
-
 Useful endpoints:
 
-- `GET /api/helloWorld`
-- `GET /api/me`
-- `GET/POST /api/users` and `PATCH /api/users/{userId}`, plus `/deactivate` and
-  `/reactivate` management actions
-- Finance v1/v2 routes under `/api/finance`: currencies, ledgers, accounts,
-  categories, overview, transactions and history, balance adjustments,
-  participants, advances, settlements, previews, corrections, cancellations,
-  and create-submission lookup at `GET /api/finance/submissions/{submissionId}`
-- `GET /health/live`
-- `GET /health/ready`
-- `/api/docs` and `/api/openapi.json`
+- `GET /api/helloWorld`, `GET /api/me`, `GET/POST /api/users`, `PATCH /api/users/{userId}`, `/deactivate`, `/reactivate`
+- Finance v1/v2 routes under `/api/finance`: currencies, ledgers, accounts, categories,
+  overview, transactions and history, balance adjustments, participants, advances,
+  settlements, previews, corrections, cancellations, and create-submission lookup at
+  `GET /api/finance/submissions/{submissionId}`
+- `GET /health/live`, `GET /health/ready`, `/api/docs`, `/api/openapi.json`
 
-The committed OpenAPI document and `/api/docs` are the complete route and
-operation inventory. Create operations use the durable submission protocol
-documented in [`docs/finance-create-submission-protocol.md`](docs/finance-create-submission-protocol.md).
-
-The liveness endpoint reports whether the process can serve requests. Readiness
-also checks PostgreSQL. With no `DATABASE_URL`, readiness correctly returns 503;
-this does not prevent startup, liveness, or infrastructure-independent APIs.
+Readiness checks PostgreSQL; without `DATABASE_URL` it returns 503 while startup, liveness, and
+infrastructure-independent APIs still work.
 
 ## Configuration
 
-All environment input is validated by Pydantic Settings:
+Pydantic Settings validates all environment input:
 
 - `APP_ENV`: `development`, `test`, or `production`
 - `AUTH_MODE`: required; currently only `development`
 - `DEV_IDENTITY_ISSUER`: required non-blank issuer for the fixed development identity
 - `DEV_IDENTITY_SUBJECT`: required non-blank subject for the fixed development identity
-- `DATABASE_URL`: optional; when present it must use
-  `postgresql+psycopg://`
-- `DATABASE_CONNECT_TIMEOUT_SECONDS`: readiness probe timeout, from 0.1 to
-  30 seconds (default 2.0)
+- `DATABASE_URL`: optional; must use `postgresql+psycopg://` when present
+- `DATABASE_CONNECT_TIMEOUT_SECONDS`: readiness timeout, 0.1 to 30 seconds (default 2.0)
 
-`DATABASE_URL` is held as a secret value and has no implicit host, username,
-password, or production fallback.
+`DATABASE_URL` is a secret with no implicit fallback. Development authentication resolves the fixed
+issuer/subject to a pre-provisioned PostgreSQL user; client headers, query parameters, and cookies
+cannot select an identity, and only an active local user can call `GET /api/me`.
 
-Development authentication is server-controlled: the backend resolves the fixed
-`DEV_IDENTITY_ISSUER` and `DEV_IDENTITY_SUBJECT` to a pre-provisioned PostgreSQL
-user. Client headers, query parameters, and cookies cannot select an identity.
-Only an active local user can call `GET /api/me`.
+## API contract
 
-## Request correlation and logging
+The backend owns the committed `openapi/openapi.json`. Business routes are served under `/api`
+(Hello, Users, Finance v1/v2); the contract represents that prefix as an OpenAPI server and keeps
+path keys without it, so consumers never use `/api/api/...`. Health endpoints are excluded.
 
-The backend validates an inbound `X-Request-ID` and reuses it only when it is at
-most 128 characters and contains ASCII letters, digits, `-`, `_`, `.`, or `:`.
-Missing, empty, or invalid values are replaced with `uuid4().hex`. The adopted
-identifier is propagated through a `ContextVar` for application logs within that
-request and returned in the response `X-Request-ID` header.
+Nine Finance create operations use the durable submission protocol and return submission receipts
+with lookup support: `createFinanceLedger`, `createFinanceAccount`, `createFinanceCategory`,
+`createFinanceTransaction`, `createBalanceAdjustment`, `createFinanceAdvance`,
+`createFinanceSettlement`, `createFinanceAdvanceCorrection`, and
+`createFinanceSettlementCorrection`. See
+[`docs/finance-create-submission-protocol.md`](docs/finance-create-submission-protocol.md).
 
-Each non-successful-health HTTP request emits one JSON completion event with the
-method, matched route template, status, and `duration_ms`. Duration uses a
-monotonic clock rather than wall time. Successful liveness and readiness probes
-are suppressed; readiness failures remain visible without a traceback for
-expected database configuration, connection, or timeout failures.
+Review contract changes with the API implementation; the frontend snapshot is a consumer copy.
+Export or check the deterministic contract (sorted JSON, fixed newline, no timestamps or paths):
 
-Application logs currently go only to the process console (`stdout`/`stderr`).
-No file logging, log storage system, metrics, tracing, collector, trace ID, or
-span ID is configured. When APISIX is introduced, it will become the primary
-generator for external request IDs; this backend will continue validating
-inbound values and generating a safe fallback.
+```console
+uv run --frozen python scripts/export_openapi.py
+uv run --frozen python scripts/export_openapi.py --check
+```
 
-## Database boundary
+## Database and migrations
 
-SQLAlchemy uses its async engine and session factory with psycopg 3. Creating the
-application never opens a database connection. The engine is created during the
-application lifespan only when `DATABASE_URL` exists; the first real I/O occurs
-when a request or readiness probe needs it. The lifespan disposes the engine on
-shutdown.
+SQLAlchemy uses its async engine and session factory with psycopg 3. Construction never opens a
+connection; the engine is created in the lifespan only when `DATABASE_URL` exists and is disposed on
+shutdown. Request-level `AsyncSession` injection lives in `core_console.database.dependencies`;
+there are no fabricated tables, generic repositories, or SQLite fallbacks.
 
-Request-level `AsyncSession` injection is available in
-`core_console.database.dependencies`. There are no fabricated tables, generic
-repositories, CRUD bases, or SQLite fallbacks. The first real migration creates
-the users persistence schema (`20260802_01`); subsequent additive revisions build
-the Finance v1/v2 schema through
-`20261204_01_finance_settlement_cancellation`. Migrations create schema only and
-do not seed rows, fabricate submission identities, or backfill historical data.
-Application startup does not run migrations.
-
-Alembic reads the same validated `DATABASE_URL`:
+Migrations create schema only and do not seed rows or backfill data. The users schema starts at
+`20260802_01`; Finance v1/v2 revisions reach head `20261204_01_finance_settlement_cancellation`.
+Startup does not run migrations. Alembic reads the same validated `DATABASE_URL`:
 
 ```console
 uv run --frozen alembic current
@@ -132,122 +93,59 @@ uv run --frozen alembic revision --autogenerate -m "describe the schema change"
 uv run --frozen alembic upgrade head
 ```
 
-Alembic fails clearly when the database URL is absent. Add a migration only with
-the real model that requires it.
+Alembic fails clearly without a database URL; add a migration only with its model.
 
-## API contract
+## Testing and validation
 
-The backend owns the committed `openapi/openapi.json`. Business routes are served
-under `/api` and include Hello, Users, and Finance v1/v2 routes; the contract
-represents that prefix as an OpenAPI server and keeps path keys without the
-prefix (for example `/helloWorld`, `/users`, and `/finance/...`) so consumers
-never use `/api/api/...`. Operational health endpoints are not frontend business
-APIs and are excluded from this contract. The five Finance create operations
-follow the durable submission protocol and expose their receipt and lookup
-schemas in the generated contract.
-
-Review contract changes with the backend API implementation. Consumers may sync
-an explicitly identified uncommitted backend candidate during local development;
-verify the final contract pairing before publication. The frontend snapshot is a
-consumer copy; backend validation and CI never write to the frontend repository.
-
-Export the deterministic contract:
-
-```console
-uv run --frozen python scripts/export_openapi.py
-```
-
-Check for drift without changing files:
-
-```console
-uv run --frozen python scripts/export_openapi.py --check
-```
-
-The JSON export is sorted, has a fixed newline, and contains no timestamps,
-machine paths, or random values.
-
-## Quality checks
-
-During ordinary development and before publishing, run focused tests and checks
-appropriate to the final source content. GitHub CI runs the complete validation
-suite. A commit alone does not require rerunning checks on unchanged content.
-
-For sensitive infrastructure changes, run protected validation with an explicit
-review base; see [the harness guide](docs/agents/harness.md):
-
-```console
-uv run --frozen python scripts/agent_harness.py validate --base <sha> --protected
-```
-
-The protected harness uses the checks from `scripts/validate.py`, which run in CI:
+Run focused tests and checks during development; GitHub CI runs the complete suite. The
+deterministic gate in `scripts/validate.py` runs six checks: `uv.lock` consistency, Ruff formatting,
+Ruff lint, strict mypy, pytest, and OpenAPI drift:
 
 ```console
 uv run --frozen python scripts/validate.py
 ```
 
-1. `uv.lock` consistency
-2. Ruff formatting
-3. Ruff lint
-4. strict mypy
-5. pytest
-6. OpenAPI drift
+Most tests use HTTPX's in-process ASGI transport and need no network or PostgreSQL.
+`tests/integration/` uses real PostgreSQL only through `TEST_DATABASE_URL` (a dedicated test-marked
+database; it never falls back to `DATABASE_URL` and skips without a safe target). Optional browser
+regressions and protected validation: see [`docs/agents/harness.md`](docs/agents/harness.md).
 
-The protected harness also runs diff checks and records validation evidence.
-It is not required for ordinary changes.
+## Packaging and audits
 
-Run an individual check with the same frozen environment, for example:
-
-```console
-uv run --frozen pytest
-uv run --frozen ruff check .
-```
-
-Most tests use HTTPX's in-process ASGI transport and do not contact real networks
-or PostgreSQL. `tests/integration/` uses real PostgreSQL only through
-`TEST_DATABASE_URL`; it covers migrations, Users, and Finance v1/v2 persistence,
-settlement, correction, cancellation, history, recovery, and create-submission
-regressions. It never falls back to `DATABASE_URL` and skips locally when no safe
-test target is available. The test target must be a dedicated database with a
-test-marked name. CI supplies a dedicated PostgreSQL 17.12 service database.
-Optional production-preview browser checks are skipped unless their explicit
-opt-in environment variables are documented in
-[`docs/agents/harness.md`](docs/agents/harness.md) and
-[`docs/finance-submission-qualification-t11.md`](docs/finance-submission-qualification-t11.md)
-are set. Coverage can be added when it informs a concrete testing decision; there
-is no arbitrary repository-wide threshold.
-
-## Packaging and dependency audits
-
-Build a source distribution, then a wheel from that distribution:
-
-```console
-uv build --no-sources
-```
-
-Hatchling and its isolated build dependencies are pinned in `pyproject.toml`.
-CI installs the wheel outside the checkout with only the hash-verified runtime
-dependencies exported from `uv.lock`, then runs
-`scripts/validate_installation.py` with Python's isolated mode. Development
-dependencies are excluded from this installation.
-
-Run the separate online dependency audit for both developer and CI platforms:
+Build a source distribution, then a wheel (`uv build --no-sources`). Hatchling and its isolated
+build dependencies are pinned in `pyproject.toml`. CI installs the wheel outside the checkout with
+only the hash-verified runtime dependencies from `uv.lock`, then runs
+`scripts/validate_installation.py` in isolated mode. Run the separate online dependency audit for
+both platforms:
 
 ```console
 uv audit --locked --python-platform windows
 uv audit --locked --python-platform linux
 ```
 
-These include all dependency groups. Audits require network access and remain
-separate from the deterministic validation gate. Review the isolated build
-toolchain when updating Hatchling or its build constraints as well.
+Audits require network access and remain separate from the deterministic gate.
+
+## Request correlation and logging
+
+The backend reuses an inbound `X-Request-ID` only when it is at most 128 characters and contains
+ASCII letters, digits, `-`, `_`, `.`, or `:`; otherwise it generates `uuid4().hex`. It travels
+through a `ContextVar` and is returned as `X-Request-ID`. Each
+non-successful-health request emits one JSON completion event with method, matched route template,
+status, and monotonic `duration_ms`; successful liveness and readiness probes are suppressed. Logs
+go only to the process console; no file logging, metrics, tracing, or collector is configured.
+APISIX will later own external request-ID generation while this backend keeps validating and
+generating safe fallbacks.
 
 ## Deferred capabilities
 
-Production authentication, authorization, Redis, task queues, brokers, Agent or
-LLM SDKs, vector databases, service discovery, Kubernetes clients/manifests,
-and distributed-service frameworks are intentionally absent.
+Production authentication, authorization, Redis, task queues, brokers, Agent or LLM SDKs, vector
+databases, service discovery, Kubernetes clients/manifests, and distributed-service frameworks are
+intentionally absent. Future authentication validates Bearer access tokens forwarded by APISIX
+(issuer, audience, expiry, required claims) once the identity and gateway contract is available.
 
-The future authentication boundary is documented without a placeholder
-implementation: this backend will validate Bearer access tokens forwarded by
-APISIX, including issuer, audience, expiry, and required claims. That work starts
-only when the real identity and gateway infrastructure contract is available.
+## Where to read more
+
+- [`CONTEXT.md`](CONTEXT.md) and [`docs/adr/`](docs/adr/) — domain vocabulary and architecture decisions
+- [`docs/finance-v1-product-api.md`](docs/finance-v1-product-api.md) — Finance v1 product and API specification
+- [`docs/finance-v2-personal-receivable-settlement-spec.md`](docs/finance-v2-personal-receivable-settlement-spec.md) — Finance v2 Personal Receivable & Settlement specification
+- [`docs/finance-create-submission-protocol.md`](docs/finance-create-submission-protocol.md) — durable create-submission protocol

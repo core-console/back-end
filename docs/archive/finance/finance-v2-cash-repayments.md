@@ -5,7 +5,7 @@ Status (2026-12-21): delivered backend slice; T21 acceptance is recorded in
 cumulative contract. Delivery-time scope and later-slice notes below are
 retained as slice history.
 
-The [approved specification](finance-v2-personal-receivable-settlement-spec.md)
+The [approved specification](../../finance-v2-personal-receivable-settlement-spec.md)
 at `e206bdd5af48a3f6b3b9b525c27fa6178220bdc7` is the product authority;
 [issue #30](https://github.com/core-console/back-end/issues/30) bounds this slice.
 This command records one Participant's cash receipt against accumulated eligible
@@ -27,7 +27,7 @@ The version `1` draft contains `participantId`, `receivingAccountId`,
 `transactionDate`, exact positive `amount` Money, and optional `note`.
 Confirmation additionally requires the matching `previewToken` and the existing
 `Idempotency-Key`, `Finance-Command-Version: 1`, and `Finance-Submission-Owner`
-headers. The generated [OpenAPI](../openapi/openapi.json) owns exact schemas.
+headers. The generated [OpenAPI](../../../openapi/openapi.json) owns exact schemas.
 Unknown fields are rejected, including subset, forgiveness and credit inputs.
 
 The Participant must belong to the addressed Ledger, which must belong to the
