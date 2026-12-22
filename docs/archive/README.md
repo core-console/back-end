@@ -1,0 +1,30 @@
+# Archived Finance slice notes
+
+These documents are dated historical delivery notes for the Finance create-submission
+protocol and Finance v2 slices. They are retained as evidence and are not current
+authority: the [Finance create-submission protocol](../finance-create-submission-protocol.md),
+the [Finance v2 specification](../finance-v2-personal-receivable-settlement-spec.md),
+and the committed [`openapi/openapi.json`](../../openapi/openapi.json) own the current
+contract and behavior.
+
+| Old path (`docs/`) | New path (`docs/archive/finance/`) | Date | Topic | Conclusion |
+| --- | --- | --- | --- | --- |
+| `finance-ledger-submission-t02.md` | [`finance-v1-ledger-create-submission.md`](finance/finance-v1-ledger-create-submission.md) | 2026-10-03 | Finance v1 Ledger create submission (T02) | Delivered backend baseline for keyed Ledger create and lookup; extended by later slices and qualified at T11. |
+| `finance-account-category-submission-t04.md` | [`finance-v1-account-category-create-submission.md`](finance/finance-v1-account-category-create-submission.md) | 2026-10-04 | Finance v1 Account and Category create submissions (T04) | Delivered nested Account/Category submissions on the shared machinery; later extended for Transaction and Adjustment; qualified at T11. |
+| `finance-transaction-submission-t06.md` | [`finance-v1-transaction-create-submission.md`](finance/finance-v1-transaction-create-submission.md) | 2026-10-05 | Finance v1 Transaction create submission (T06) | Delivered submission protocol for income, expense, and internal-transfer creates; qualified at T11. |
+| `finance-adjustment-submission-t08.md` | [`finance-v1-balance-adjustment-create-submission.md`](finance/finance-v1-balance-adjustment-create-submission.md) | 2026-10-06 | Finance v1 Balance Adjustment create submission (T08) | Delivered keyed Balance Adjustment create including `noChange` at HTTP 200; qualified at T11. |
+| `finance-submission-qualification-t11.md` | [`finance-create-submission-qualification.md`](finance/finance-create-submission-qualification.md) | 2026-10-09 | Finance create-submission application qualification (T11) | Reconciled application evidence for the five-operation consumer; T21 acceptance recorded in #49; operational cutover prerequisites remained separate. |
+| `finance-cutover-prerequisites-t12.md` | [`finance-cutover-prerequisites.md`](finance/finance-cutover-prerequisites.md) | 2026-10-09 | Finance cutover prerequisite assessment (T12) | Historical blocked operational-qualification assessment; later #25 recorded the single-machine cutover and #26 superseded the multi-instance rehearsal; not a runbook. |
+| `finance-v2-participants-t01.md` | [`finance-v2-participants.md`](finance/finance-v2-participants.md) | 2026-10-17 | Finance v2 private Participants (T01) | Delivered private Participant producer with stable attribution and archive lifecycle; later slices delivered financial workflows. |
+| `finance-v2-pure-advance-t02.md` | [`finance-v2-pure-advance.md`](finance/finance-v2-pure-advance.md) | 2026-10-18 | Finance v2 pure Advance (T02) | Delivered single-participant pure Advance producer; later slices delivered shared advances, settlements, and corrections. |
+| `finance-v2-shared-advance-t03.md` | [`finance-v2-shared-advance.md`](finance/finance-v2-shared-advance.md) | 2026-10-18 | Finance v2 shared Advance (T03) | Delivered shared Advance producer with owner share and participant allocations. |
+| `finance-v2-cash-repayments-t04.md` | [`finance-v2-cash-repayments.md`](finance/finance-v2-cash-repayments.md) | 2026-10-19 | Finance v2 cash repayments (T04) | Delivered accumulated cash repayment Settlement with ordered Allocations. |
+| `finance-v2-retained-credit-t05.md` | [`finance-v2-retained-credit.md`](finance/finance-v2-retained-credit.md) | 2026-10-22 | Finance v2 retained credit (T05) | Delivered receipt-backed retained credit origin on Settlement. |
+| `finance-v2-accepted-surplus-t06.md` | [`finance-v2-accepted-surplus.md`](finance/finance-v2-accepted-surplus.md) | 2026-10-23 | Finance v2 accepted surplus (T06) | Delivered explicit Income disposition for accepted surplus. |
+| `finance-v2-selected-settlement-t07.md` | [`finance-v2-selected-settlement.md`](finance/finance-v2-selected-settlement.md) | 2026-10-24 | Finance v2 selected settlement (T07) | Delivered selected-Obligation subset repayment (Settlement command version 4). |
+| `finance-v2-standalone-forgiveness-t08.md` | [`finance-v2-standalone-forgiveness.md`](finance/finance-v2-standalone-forgiveness.md) | 2026-10-25 | Finance v2 standalone forgiveness (T08) | Delivered standalone forgiveness Expense without fabricated cash receipt. |
+| `finance-v2-combined-settlement-t09.md` | [`finance-v2-combined-settlement.md`](finance/finance-v2-combined-settlement.md) | 2026-10-25 | Finance v2 combined settlement (T09) | Delivered combined repayment and forgiveness (Settlement command version 6). |
+| `finance-v2-explicit-credit-application-t10.md` | [`finance-v2-explicit-credit-application.md`](finance/finance-v2-explicit-credit-application.md) | 2026-10-27 | Finance v2 explicit credit application (T10) | Delivered explicit credit application to Obligations (Settlement command version 7). |
+| `finance-v2-credit-return-t11.md` | [`finance-v2-credit-return.md`](finance/finance-v2-credit-return.md) | 2026-10-29 | Finance v2 credit return (T11) | Delivered return of available credit with oldest-origin consumption (Settlement command version 8). |
+| `finance-v2-advance-correction-t12.md` | [`finance-v2-advance-correction.md`](finance/finance-v2-advance-correction.md) | 2026-10-31 | Finance v2 Advance correction (T12) | Delivered Advance Correction producer with traceable history; later slices extended corrections and cancellations. |
+| `finance-v2-cash-repayment-correction-t13.md` | [`finance-v2-cash-repayment-correction.md`](finance/finance-v2-cash-repayment-correction.md) | 2026-11-02 | Finance v2 cash repayment amount Correction (T13) | Delivered cash-repayment amount Correction producer; later T14–T20 extended corrections and cancellations. |

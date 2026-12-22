@@ -807,8 +807,6 @@ point; use matrices where semantics are shared.
   general offline execution, a global idempotency framework, or new global state.
 - Keycloak integration, general deployment infrastructure redesign, future Ledger
   deletion semantics, new currencies/FX, or changes to financial domain meaning.
-- Production code, schema migration files, generated contract edits, feature
-  implementation, commits, or deployment as part of this specification task.
 
 ## Further Notes
 
@@ -823,25 +821,3 @@ point; use matrices where semantics are shared.
 | Q18-Q22             | Exact backend record/states; versioning; recovery failures; local cleanup; rollout          |
 | Q23-Q28             | Wire receipts/errors; lookup; IndexedDB; multi-tab; owner assertion; bounded contention     |
 | Q29                 | Definitive invalid-command evidence, without a backend submission record                    |
-
-### Implementation facts to establish in tickets
-
-The architecture has no unresolved product decision. Before implementation or
-deployment can claim completion, establish these environment/mechanism facts:
-
-- Select and measure finite admission/execution lock-wait budgets in the actual
-  PostgreSQL/driver configuration; test both waits and transaction cleanup.
-- Validate the error boundary can emit Q29 evidence only after its access and
-  immutable-validation guards; retain generic unresolved errors otherwise.
-- Validate generated operation-specific receipt/error unions and required header
-  arguments against the pinned toolchain without manual generated edits.
-- Prove IndexedDB migration/failure and persistent-profile restart behavior in
-  the existing Chromium harness; do not silently promise untested browsers.
-- Identify the real serving-boundary closure, old-instance drain, outstanding
-  transaction inspection, and enforcement-preserving rollback mechanisms for
-  the deployment environment. They are cutover prerequisites, not permission
-  to add speculative infrastructure.
-
-This specification is ready for `to-tickets`. Tickets must carry the relevant
-acceptance IDs and cross-repository dependencies, and preserve the common final
-activation gate. Ticket creation and implementation remain separate steps.

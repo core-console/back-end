@@ -7,14 +7,14 @@ below are retained as slice history.
 
 This note records durable implementation facts for
 [T08 / Issue #23](https://github.com/core-console/back-end/issues/23).
-The [create-submission protocol](finance-create-submission-protocol.md) owns the
-normative behavior; backend-generated [OpenAPI](../openapi/openapi.json) owns the wire
+The [create-submission protocol](../../finance-create-submission-protocol.md) owns the
+normative behavior; backend-generated [OpenAPI](../../../openapi/openapi.json) owns the wire
 schemas. The browser adapter must consume the exact reviewed producer revision
 after separately authorized backend delivery and before frontend synchronization.
 
 `POST /api/finance/ledgers/{ledgerId}/balance-adjustments` retains operation ID
 `createBalanceAdjustment` and requires the three submission headers in
-[protocol section 3](finance-create-submission-protocol.md#3-identity-headers-and-user-binding).
+[protocol section 3](../../finance-create-submission-protocol.md#3-identity-headers-and-user-binding).
 Created and `noChange` receipts both return HTTP 200 on initial execution and
 identical replay. A `created` receipt includes an `outcome.resource` with
 `type: transaction` and the created Transaction `id`. The `noChange` outcome
@@ -30,7 +30,7 @@ Exact Money uses frozen v1 currency scales and the existing durable range.
 Balance inputs permit signed and zero values for both Asset and Liability
 Accounts. Negative zero and valid scale/leading-zero equivalents canonicalize
 without rounding invalid precision. Immutable invalidity uses the existing
-guarded [Q29 path](finance-create-submission-protocol.md#9-q29-definitive-pre-admission-command-validation-rejection);
+guarded [Q29 path](../../finance-create-submission-protocol.md#9-q29-definitive-pre-admission-command-validation-rejection);
 Account currency, eligibility, tracking date and authoritative state checks are
 mutable execution checks and cannot supply Q29 proof.
 

@@ -1,6 +1,8 @@
 .env
 .venv/
 .agent/
+.uv-cache/
+probe-cache/
 
 __pycache__/
 *.py[cod]

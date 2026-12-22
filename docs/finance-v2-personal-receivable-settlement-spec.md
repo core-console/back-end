@@ -33,7 +33,7 @@ deterministic settlement, truthful financial effects, and explicit corrections.
 ### 1.1 Authority and existing foundation
 
 Existing backend-owned vocabulary remains defined by [CONTEXT.md](../CONTEXT.md).
-This draft introduces feature-specific concepts without changing that glossary.
+This specification introduces feature-specific concepts without changing that glossary.
 The existing [Finance v1 financial rules](finance-v1-product-api.md) and these
 decisions remain the foundation:
 
@@ -43,16 +43,16 @@ decisions remain the foundation:
 - [Each Finance Account has one currency; Money is exact](adr/0006-denominate-each-finance-account-in-one-currency.md).
 - [The backend owns OpenAPI](adr/0002-backend-owned-openapi-contract.md).
 
-This draft specifies new product behavior only for this feature. Traceable
+This specification defines new product behavior only for this feature. Traceable
 correction and protection of linked records add a concrete feature-specific
 history requirement; they do not retrospectively impose append-only accounting
 on ordinary Finance v1 records. No database shape, endpoint inventory, generated
 contract change, new Transaction kind, or frontend visual design is decided here.
 
-The backend owns this product/domain specification. A future frontend interaction
-specification may refine navigation and presentation without redefining these
+The backend owns this product/domain specification. Frontend interaction and
+presentation refine navigation and presentation without redefining these
 financial meanings. Existing frontend Finance authority continues to govern
-unrelated workflows until a separately approved extension exists.
+unrelated workflows.
 
 ## 2. Solution
 
@@ -86,10 +86,9 @@ needed: the current system has no production receivable data requiring migration
 
 The owner decisions in sections 12.1 and 12.2 define the accepted product
 boundary. R01 and R02 are resolved; no known product decision remains open.
-This specification is approved as the authoritative product document, and
-AC01–AC48 are frozen. Technical design, ticket approval, and implementation
-remain separate steps; this document does not authorize their execution or
-publication.
+This specification is the authoritative product document, and AC01–AC48 are
+frozen. Backend implementation slices T01–T20 are delivered and T21
+qualification was accepted; production activation remains a separate decision.
 
 ### 2.3 Non-goals
 
@@ -700,7 +699,6 @@ its publicly observable results: debt composition, history, Account balances,
 financial position, and Income/Expense. Public backend behavior provides a
 complementary boundary for consistency, ownership, and rejection of stale or
 invalid actions. The owner accepted these behavioral verification boundaries.
-They are not an instruction to implement tests in this documentation task.
 
 Prefer existing public Finance API and routed UI verification over assertions
 about internal helper calls, tables, keys, or component structure. Existing
@@ -708,7 +706,7 @@ Finance API behavior tests, protected transaction/Overview integration tests,
 route-level transaction tests, and browser Finance flows provide prior art.
 Do not invent a second cache or client only to create a new test boundary.
 
-Future browser coverage should use accessible controls, exercise keyboard/focus
+Browser coverage should use accessible controls, exercise keyboard/focus
 and pending/conflict recovery, and include applicable automated WCAG checks.
 Passing automation alone does not establish complete accessibility conformance.
 
@@ -716,8 +714,8 @@ Passing automation alone does not establish complete accessibility conformance.
 
 All monetary examples are within one Ledger and currency unless stated otherwise.
 Criteria associated with D01–D07 and R01–R02 express accepted owner policies.
-No acceptance criterion remains pending a product decision. These are required
-future observable behaviors, not claims that implementation or tests exist.
+No acceptance criterion remains pending a product decision. These are the
+required observable behaviors of the delivered feature.
 
 | ID   | Observable acceptance criterion                                                                                                                                                                                                                                                   |
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -832,15 +830,13 @@ interpretations:
   functionality, and unrelated Finance features.
 - Unexplained balance overrides, automatic rounding/forgiveness/surplus acceptance,
   automatic credit consumption, and hidden netting across Obligations or people.
-- Database, API, generated contract, UI, test, or infrastructure implementation
-  within this documentation task; issue creation, commit, push, and publication.
 
 Manual Finance primitives remain available for other bookkeeping, but ordinary
 manual entries do not automatically maintain this feature's debt composition.
 They cannot bypass linked-record protection. The product must not imply that an
 excluded merchant-refund scenario has a dedicated supported resolution here.
 
-## 12. Owner Decisions and Handoff Readiness
+## 12. Owner Decisions and Delivery Status
 
 ### 12.1 Accepted owner decisions
 
@@ -873,19 +869,15 @@ any previously agreed scope, financial meaning, date behavior, correction stage,
 or exclusion. Section 7 provides the operational rules and examples; all
 acceptance criteria now describe settled product behavior.
 
-### 12.3 To-tickets and review handoff
+### 12.3 Delivery status
 
-The specification is approved as authoritative product input for a to-tickets
-breakdown. Independent product/domain review passed with non-blocking notes;
-all product decisions and AC01–AC48 are frozen. The next step should propose
-complete, independently verifiable vertical slices and their blocking
-relationships for owner review, preserving this boundary. A proposed breakdown
-requires its own approval before ticket publication; this document does not
-create tickets or approve any breakdown. The repository's separate
-implementation approval/delivery rules remain applicable before implementation.
-The owner-accepted behavioral verification boundaries remain in section 9.1.
+The specification is the authoritative product document. Independent
+product/domain review passed with non-blocking notes; all product decisions and
+AC01–AC48 are frozen. Backend implementation slices T01–T20 are delivered and
+T21 qualification was accepted (`core-console/back-end#49`); production
+activation remains a separate decision. The owner-accepted behavioral
+verification boundaries remain in section 9.1.
 
 API and data representation, frontend interaction detail, and any glossary/ADR
-updates are separate technical work. They are not remaining product decisions
+updates remain separate technical work. They are not remaining product decisions
 in this specification and must not silently change the agreed product behavior.
-No issue, implementation ticket, code, or generated contract is created here.

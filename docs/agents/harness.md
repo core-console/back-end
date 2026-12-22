@@ -149,9 +149,12 @@ Real browser tests are skipped unless explicitly opted in, so ordinary validatio
 never requires Node, Chromium, or a frontend checkout.
 
 - `FINANCE_SUBMISSION_FRONTEND` is the absolute path to the delivered frontend
-  checkout for `tests/integration/test_finance_submission_browser.py`. See the
-  [T11 qualification note](../finance-submission-qualification-t11.md) for the
-  required revisions, contract comparison, and retained evidence.
+  checkout and enables `tests/integration/test_finance_submission_browser.py`,
+  which runs `tests/browser/finance-submissions.mjs` against the backend. The test
+  skips unless `FINANCE_SUBMISSION_FRONTEND` is set and a guarded PostgreSQL test
+  target is available; an opted-in run also requires a built (`dist/index.html`),
+  clean frontend checkout whose `openapi/openapi.json` matches this repository,
+  plus Node and Playwright.
 - `FINANCE_T14_TEST_FRONTEND`, `FINANCE_T14_TEST_NODE`, and
   `FINANCE_T14_TEST_PNPM` enable
   `tests/integration/test_finance_advance_cash_browser.py` for the six

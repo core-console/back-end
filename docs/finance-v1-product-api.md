@@ -493,37 +493,47 @@ rendered safely without interpretation.
 
 ## 7. Required API surface
 
+This table covers only the 23 Finance v1 operations. The current cumulative
+contract has 54 operations; follow [`openapi/openapi.json`](../openapi/openapi.json)
+for the complete route and schema inventory.
+
 All paths in this table are runtime paths.
 
 | Method | Runtime path | `operationId` | Success |
 | --- | --- | --- | --- |
 | `GET` | `/api/finance/currencies` | `listFinanceCurrencies` | `200` collection |
 | `GET` | `/api/finance/ledgers` | `listFinanceLedgers` | `200` collection |
-| `POST` | `/api/finance/ledgers` | `createFinanceLedger` | `201` Ledger |
+| `POST` | `/api/finance/ledgers` | `createFinanceLedger` | `201` submission receipt |
 | `PATCH` | `/api/finance/ledgers/{ledgerId}` | `updateFinanceLedger` | `200` Ledger |
 | `GET` | `/api/finance/ledgers/{ledgerId}/accounts` | `listFinanceAccounts` | `200` collection |
-| `POST` | `/api/finance/ledgers/{ledgerId}/accounts` | `createFinanceAccount` | `201` Account |
+| `POST` | `/api/finance/ledgers/{ledgerId}/accounts` | `createFinanceAccount` | `201` submission receipt |
 | `PATCH` | `/api/finance/ledgers/{ledgerId}/accounts/{accountId}` | `updateFinanceAccount` | `200` Account |
 | `POST` | `/api/finance/ledgers/{ledgerId}/accounts/{accountId}/archive` | `archiveFinanceAccount` | `200` Account |
 | `POST` | `/api/finance/ledgers/{ledgerId}/accounts/{accountId}/unarchive` | `unarchiveFinanceAccount` | `200` Account |
 | `GET` | `/api/finance/ledgers/{ledgerId}/categories` | `listFinanceCategories` | `200` collection |
-| `POST` | `/api/finance/ledgers/{ledgerId}/categories` | `createFinanceCategory` | `201` Category |
+| `POST` | `/api/finance/ledgers/{ledgerId}/categories` | `createFinanceCategory` | `201` submission receipt |
 | `PATCH` | `/api/finance/ledgers/{ledgerId}/categories/{categoryId}` | `updateFinanceCategory` | `200` Category |
 | `POST` | `/api/finance/ledgers/{ledgerId}/categories/{categoryId}/archive` | `archiveFinanceCategory` | `200` Category |
 | `POST` | `/api/finance/ledgers/{ledgerId}/categories/{categoryId}/unarchive` | `unarchiveFinanceCategory` | `200` Category |
 | `GET` | `/api/finance/ledgers/{ledgerId}/overview` | `getFinanceOverview` | `200` Overview |
 | `GET` | `/api/finance/ledgers/{ledgerId}/transactions` | `listFinanceTransactions` | `200` page |
-| `POST` | `/api/finance/ledgers/{ledgerId}/transactions` | `createFinanceTransaction` | `201` Transaction |
+| `POST` | `/api/finance/ledgers/{ledgerId}/transactions` | `createFinanceTransaction` | `201` submission receipt |
 | `GET` | `/api/finance/ledgers/{ledgerId}/transactions/{transactionId}` | `getFinanceTransaction` | `200` Transaction |
 | `PUT` | `/api/finance/ledgers/{ledgerId}/transactions/{transactionId}` | `replaceFinanceTransaction` | `200` Transaction |
 | `DELETE` | `/api/finance/ledgers/{ledgerId}/transactions/{transactionId}` | `deleteFinanceTransaction` | `204`, no body |
 | `GET` | `/api/finance/ledgers/{ledgerId}/accounts/{accountId}/balance-adjustment-context` | `getBalanceAdjustmentContext` | `200` context |
-| `POST` | `/api/finance/ledgers/{ledgerId}/balance-adjustments` | `createBalanceAdjustment` | `200` command result |
+| `POST` | `/api/finance/ledgers/{ledgerId}/balance-adjustments` | `createBalanceAdjustment` | `200` submission receipt |
 | `PUT` | `/api/finance/ledgers/{ledgerId}/balance-adjustments/{transactionId}` | `replaceBalanceAdjustment` | `200` command result |
 
 Ledger, Account, Category, and currency collections are unpaginated in v1.
 Transaction history alone is paginated. Archive and unarchive commands are
 idempotent and return the resulting resource representation.
+
+The five create operations return durable submission receipts rather than plain
+resource representations; see the [create-submission protocol](finance-create-submission-protocol.md)
+and the committed [OpenAPI document](../openapi/openapi.json). Balance Adjustment
+keeps success status `200` (with `noChange` when applicable); the other four
+return `201`.
 
 ## 8. Resource requests and responses
 

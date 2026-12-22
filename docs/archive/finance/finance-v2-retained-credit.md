@@ -7,7 +7,7 @@ retained as slice history.
 
 The [immutable approved specification](https://github.com/core-console/back-end/blob/e206bdd5af48a3f6b3b9b525c27fa6178220bdc7/docs/finance-v2-personal-receivable-settlement-spec.md)
 owns product behavior; [Issue #31](https://github.com/core-console/back-end/issues/31)
-bounds this producer slice. This extends the [T04 Settlement](finance-v2-cash-repayments-t04.md)
+bounds this producer slice. This extends the [T04 Settlement](finance-v2-cash-repayments.md)
 with explicit receipt-backed credit. Income disposition, selected Obligations, forgiveness, credit application/return
 and Corrections were later delivered by T06–T20.
 
@@ -19,7 +19,7 @@ matching `previewToken` and uses `Finance-Command-Version: 2`, together with the
 existing submission UUID and owner headers. The draft shape selects the preview
 grammar; the header selects the confirmation grammar. Unknown fields, unsupported
 dispositions and mixed versions are rejected. The generated
-[OpenAPI](../openapi/openapi.json) owns the complete wire schemas.
+[OpenAPI](../../../openapi/openapi.json) owns the complete wire schemas.
 
 Cash still applies to all eligible debt in the retained T04 order. Any remainder
 is explicitly retained as credit, including when no eligible debt exists. Preview

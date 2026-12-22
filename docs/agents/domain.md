@@ -1,51 +1,30 @@
 # Domain Docs
 
-How the engineering skills should consume this repo's domain documentation when exploring the codebase.
+This repository is a single-context backend: domain documentation lives at the
+repository root, not per source context.
 
 ## Before exploring, read these
 
-- **`CONTEXT.md`** at the repo root, or
-- **`CONTEXT-MAP.md`** at the repo root if it exists — it points at one `CONTEXT.md` per context. Read each one relevant to the topic.
-- **`docs/adr/`** — read ADRs that touch the area you're about to work in. In multi-context repos, also check `src/<context>/docs/adr/` for context-scoped decisions.
+- [`CONTEXT.md`](../../CONTEXT.md) — authoritative Core Console domain vocabulary
+  (identity and Finance concepts).
+- [`docs/adr/`](../adr/) — architecture decision records; read the ADRs that
+  touch the area you are changing.
 
-If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
-
-## File structure
-
-Single-context repo (most repos):
-
-```
-/
-├── CONTEXT.md
-├── docs/adr/
-│   ├── 0001-event-sourced-orders.md
-│   └── 0002-postgres-for-write-model.md
-└── src/
-```
-
-Multi-context repo (presence of `CONTEXT-MAP.md` at the root):
-
-```
-/
-├── CONTEXT-MAP.md
-├── docs/adr/                          ← system-wide decisions
-└── src/
-    ├── ordering/
-    │   ├── CONTEXT.md
-    │   └── docs/adr/                  ← context-specific decisions
-    └── billing/
-        ├── CONTEXT.md
-        └── docs/adr/
-```
+The backend repository is authoritative for backend-owned Core Console
+identity/domain vocabulary and the backend-owned identity and OpenAPI decisions.
+Do not duplicate or independently redefine those concepts in other repositories.
+This does not make every architectural decision backend-owned; genuinely
+frontend-owned vocabulary or durable decisions belong in the frontend repository.
 
 ## Use the glossary's vocabulary
 
-When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in `CONTEXT.md`. Don't drift to synonyms the glossary explicitly avoids.
-
-If the concept you need isn't in the glossary yet, that's a signal — either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`).
+When output names a domain concept (in an issue title, a refactor proposal, a
+hypothesis, a test name), use the term as defined in `CONTEXT.md`. Do not drift
+to synonyms the glossary explicitly avoids. If a needed concept is missing from
+the glossary, note the gap rather than inventing project language.
 
 ## Flag ADR conflicts
 
-If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
-
-> _Contradicts ADR-0007 (event-sourced orders) — but worth reopening because…_
+If output contradicts an existing ADR, surface it explicitly rather than silently
+overriding it, for example: "Contradicts ADR-0002 (backend-owned OpenAPI
+contract) — worth reopening because...".

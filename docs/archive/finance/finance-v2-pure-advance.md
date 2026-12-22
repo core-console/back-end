@@ -5,7 +5,7 @@ Status (2026-12-21): delivered backend slice; T21 acceptance is recorded in
 cumulative contract. Delivery-time scope and later-slice notes below are
 retained as slice history.
 
-Product authority is the [frozen specification](finance-v2-personal-receivable-settlement-spec.md)
+Product authority is the [frozen specification](../../finance-v2-personal-receivable-settlement-spec.md)
 at `e206bdd5af48a3f6b3b9b525c27fa6178220bdc7`, bounded by
 [Issue #28](https://github.com/core-console/back-end/issues/28). This producer
 supports one active Participant, one active Asset funding Account, one currency,
@@ -73,7 +73,7 @@ confirmation timestamp, amount, zero owner share, and Obligation. An Obligation
 includes stable UUID, Ledger, Participant, Advance, source date, receivable Account,
 principal, cash-paid, forgiven, credit-applied, and remaining Money. Newly created
 Obligations have zero resolution components and remaining equals principal.
-The [T04 cash repayment workflow](finance-v2-cash-repayments-t04.md) updates the
+The [T04 cash repayment workflow](finance-v2-cash-repayments.md) updates the
 derived cash-paid and remaining projections without changing original principal.
 The Participant list orders by source date, immutable confirmation timestamp, and
 Obligation UUID. Rename/archive preserve attribution and inspection. Archived
@@ -83,7 +83,7 @@ original outcome after rename/archive.
 ## Durable confirmation and recovery
 
 `createFinanceAdvance`, command version `1`, is an additive sixth command in the
-existing [submission protocol](finance-create-submission-protocol.md). The five
+existing [submission protocol](../../finance-create-submission-protocol.md). The five
 existing command grammars and evidence meanings remain valid. Manual Transaction
 and Adjustment rejection unions additionally describe linked-record protection.
 The backend-generated `openapi/openapi.json` owns the exact wire schema.

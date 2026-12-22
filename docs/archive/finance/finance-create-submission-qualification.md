@@ -1,7 +1,7 @@
 # Finance submission application qualification (T11)
 
 Status update (2026-12-21): T11's application evidence index below is retained as
-the dated qualification record. The [protocol](finance-create-submission-protocol.md)
+the dated qualification record. The [protocol](../../finance-create-submission-protocol.md)
 remains normative; later `core-console/back-end#25` recorded completion of the
 approved single-machine cutover and `#26` recorded that the single-machine
 deployment supersedes the multi-instance rehearsal. T21 acceptance is recorded in

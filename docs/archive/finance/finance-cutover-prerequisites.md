@@ -17,7 +17,7 @@ enforcement. T21 acceptance is recorded in `core-console/back-end#49`.
 Production activation remains a separate decision. The historical text below
 retains its earlier issue-open/gate-closed wording only as dated evidence.
 
-The [protocol, section 16](finance-create-submission-protocol.md#16-migration-cutover-and-rollback)
+The [protocol, section 16](../../finance-create-submission-protocol.md#16-migration-cutover-and-rollback)
 is normative. [T12](https://github.com/core-console/back-end/issues/25) required
 an environment-specific executable procedure validated by real topology and
 safe read-only operational checks. [T13](https://github.com/core-console/back-end/issues/26)
@@ -30,12 +30,12 @@ Repository and issue inspection establishes application prerequisites only:
 
 | Evidence | Established fact | Operational limit |
 | --- | --- | --- |
-| [Backend README](../README.md), configuration, CLI and application factory | `uv run start` is a reload-enabled development entrypoint; APISIX and Kubernetes infrastructure are deferred. Settings expose no serving pause. Startup does not run migrations. | Local development is not a designated serving environment. No deployed gateway, supervisor, fleet inventory, or deployment owner is identified. |
+| [Backend README](../../../README.md), configuration, CLI and application factory | `uv run start` is a reload-enabled development entrypoint; APISIX and Kubernetes infrastructure are deferred. Settings expose no serving pause. Startup does not run migrations. | Local development is not a designated serving environment. No deployed gateway, supervisor, fleet inventory, or deployment owner is identified. |
 | [Frontend README](https://github.com/core-console/front-end/blob/main/README.md), consumer API configuration | The consumer documents same-origin `/api`, a development-only Vite proxy, and a production routing requirement through APISIX. | A routing requirement is not deployed routing evidence. Pinned producer/consumer contract alignment must be verified under B6. No hosting target, publication mechanism, cache invalidation mechanism, or live revision is established. |
-| [Submission HTTP boundary](../src/core_console/modules/finance/submission_api.py), [submission execution](../src/core_console/modules/finance/submissions.py), [contract tests](../tests/test_finance_submission_contract.py) | All five creates use the shared header/owner/version and durable submission boundary. Missing protocol headers produce `finance_submission_protocol_required`; there is no fallback key. | This checkout does not identify the code running on every serving instance. Authentication/access errors alone cannot prove the protocol guard was reached. |
+| [Submission HTTP boundary](../../../src/core_console/modules/finance/submission_api.py), [submission execution](../../../src/core_console/modules/finance/submissions.py), [contract tests](../../../tests/test_finance_submission_contract.py) | All five creates use the shared header/owner/version and durable submission boundary. Missing protocol headers produce `finance_submission_protocol_required`; there is no fallback key. | This checkout does not identify the code running on every serving instance. Authentication/access errors alone cannot prove the protocol guard was reached. |
 | Submission execution | `OPEN_ADMISSION_VERSIONS = frozenset({"1"})` is a code constant. Closing a version to new bindings still permits authorized existing-binding replay/resume. Admission and execution have separate commits; lock waits are bounded at 250 ms per acquisition. | A code change on new instances cannot pause old instances or queued/keep-alive requests. Version closure is not a serving-boundary pause, and lock timeouts are not request/drain deadlines. |
-| [Health API](../src/core_console/health/api.py), [database resources](../src/core_console/database/resources.py), [session dependency](../src/core_console/database/dependencies.py) | Readiness performs `SELECT 1`; lifespan disposes the engine and sessions are request-scoped. | Readiness proves neither schema version nor universal enforcement. Pool disposal/session cleanup does not establish an empty fleet, drained connections, or the outcome of an earlier transaction. |
-| [T11 evidence index](finance-submission-qualification-t11.md) | Existing tests cover populated migration, durable outcomes, replay and downgrade refusal. The index explicitly reserves operational closure/drain/rollback and historical reconciliation for T12/T13. | Protected test PostgreSQL, CI and isolated browser servers are not an actual serving installation. They cannot discharge operational AC43–AC45. |
+| [Health API](../../../src/core_console/health/api.py), [database resources](../../../src/core_console/database/resources.py), [session dependency](../../../src/core_console/database/dependencies.py) | Readiness performs `SELECT 1`; lifespan disposes the engine and sessions are request-scoped. | Readiness proves neither schema version nor universal enforcement. Pool disposal/session cleanup does not establish an empty fleet, drained connections, or the outcome of an earlier transaction. |
+| [T11 evidence index](finance-create-submission-qualification.md) | Existing tests cover populated migration, durable outcomes, replay and downgrade refusal. The index explicitly reserves operational closure/drain/rollback and historical reconciliation for T12/T13. | Protected test PostgreSQL, CI and isolated browser servers are not an actual serving installation. They cannot discharge operational AC43–AC45. |
 | Repository/issue inventory | Backend tracked files contain no serving deployment manifests or cutover/drain commands. Parent #18 and T12/T13 supply requirements, not operational topology or ownership. | This is a bounded repository assessment, not proof that no infrastructure exists elsewhere. GitHub publication tooling delivers source/CI; it does not deploy the application. |
 
 ## Five-create closure boundary
@@ -94,7 +94,7 @@ command, terminal tuple checks, owner-consistent retention foreign key and
 immutable-update trigger. Later migrations extend command/outcome constraints
 for Account/Category, Transaction and Balance Adjustment. They do not manufacture
 submission identities for prior resources. Alembic uses validated configuration
-through [its environment](../migrations/env.py); application startup does not
+through [its environment](../../../migrations/env.py); application startup does not
 migrate. Constraint replacement needs database locks, so its deployed lock and
 transaction conditions must be established under B4/B5, not inferred from tests.
 
@@ -110,13 +110,13 @@ on an operator first establishing the real closure mechanism.
 Local verification references:
 
 - `test_submission_migration_preserves_populated_finance_and_refuses_evidence_erasure`
-  in [Ledger persistence tests](../tests/integration/test_finance_submissions.py).
+  in [Ledger persistence tests](../../../tests/integration/test_finance_submissions.py).
 - `test_additive_migration_preserves_old_receipts_positions_and_nested_enforcement`
-  in [nested persistence tests](../tests/integration/test_finance_nested_submission_persistence.py).
+  in [nested persistence tests](../../../tests/integration/test_finance_nested_submission_persistence.py).
 - `test_t06_migration_preserves_prior_evidence_and_positions_and_blocks_unsafe_downgrade`
-  in [Transaction persistence tests](../tests/integration/test_finance_transaction_submission_persistence.py).
+  in [Transaction persistence tests](../../../tests/integration/test_finance_transaction_submission_persistence.py).
 - `test_t08_populated_migration_preserves_prior_evidence_and_blocks_unsafe_downgrade`
-  in [Adjustment persistence tests](../tests/integration/test_finance_adjustment_submission_persistence.py).
+  in [Adjustment persistence tests](../../../tests/integration/test_finance_adjustment_submission_persistence.py).
 
 The protected harness may reset only its guarded dedicated `TEST_DATABASE_URL`.
 Its fixture is destructive test setup, never an operational evidence command or
