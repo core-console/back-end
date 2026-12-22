@@ -1,4 +1,4 @@
-"""Ownership, eligibility, explicit confirmation and linked consistency for T10."""
+"""Ownership, eligibility, explicit confirmation and linked consistency for credit applications."""
 
 from typing import Any
 from uuid import uuid4

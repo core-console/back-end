@@ -24,7 +24,7 @@ class AdvanceDraftV1(_TransactionCommandV1):
         if Decimal(self.amount.amount) <= 0:
             raise ValueError("Advance funding must be positive.")
         if Decimal(self.owner_share.amount) != 0:
-            raise ValueError("T02 supports only a zero owner share.")
+            raise ValueError("Version 1 Advances support only a zero owner share.")
         if (
             self.owner_share.currency != self.amount.currency
             or self.participant_share.currency != self.amount.currency

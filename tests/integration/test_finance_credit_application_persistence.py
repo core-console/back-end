@@ -1,4 +1,4 @@
-"""Closed v7 retained evidence and lossless T09 migration in guarded PostgreSQL."""
+"""Closed retained evidence and lossless credit-application migration in guarded PostgreSQL."""
 
 from copy import deepcopy
 from typing import Any

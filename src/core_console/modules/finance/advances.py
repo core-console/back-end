@@ -127,7 +127,9 @@ async def preview_advance(
             409, "finance_participant_archived", "New Advances require an active Participant."
         )
     if isinstance(draft, AdvanceDraftV1) and account.nature != "asset":
-        raise _problem(422, "validation_error", "T02 requires an Asset funding Account.")
+        raise _problem(
+            422, "validation_error", "Version 1 Advances require an Asset funding Account."
+        )
     if draft.amount.currency != account.currency:
         raise _problem(422, "validation_error", "Funding and shares must use the Account currency.")
     if draft.transaction_date < account.tracking_start_date:

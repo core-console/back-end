@@ -1,4 +1,4 @@
-"""Retained shared command enforcement and populated T02-to-T03 migration safety."""
+"""Retained shared command enforcement and populated shared-Advance migration safety."""
 
 from copy import deepcopy
 from typing import Any
