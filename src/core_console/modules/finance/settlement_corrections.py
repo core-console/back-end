@@ -566,6 +566,9 @@ async def _locked_preview_inputs(
     account_ids: set[UUID],
     lock: bool,
 ) -> _LockedPreviewInputs:
+    if lock:
+        for id in sorted(account_ids):
+            await get_finance_account_for_update(session, ledger_id=ledger_id, account_id=id)
     participant_query = (
         select(FinanceParticipant)
         .where(
