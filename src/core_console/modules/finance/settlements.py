@@ -2,11 +2,13 @@
 
 import json
 from collections import defaultdict
+from collections.abc import Sequence
 from decimal import Decimal
 from hashlib import sha256
+from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import case, func, select, union_all
+from sqlalchemy import ColumnElement, Row, case, func, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -512,6 +514,36 @@ async def inspect_settlement(
     if settlement.action_kind == "creditApplication":
         return await inspect_credit_application(session, settlement)
 
+    rows, transaction_ids = await _settlement_inspection_rows(session, settlement, settlement_id)
+    forgiven, restated_forgiveness = allocation_amount_totals(
+        (a.forgiven, a.effective_forgiven) for a, *_ in rows if a.kind == "forgiveness"
+    )
+    effective_forgiveness = (
+        money_response(restated_forgiveness, settlement.currency)
+        if restated_forgiveness is not None
+        else None
+    )
+    if settlement.reason is not None and settlement.receiving_account_id is not None:
+        return await _combined_settlement_response(
+            session,
+            settlement,
+            ledger_id,
+            rows,
+            forgiven,
+            effective_forgiveness,
+            transaction_ids,
+        )
+    if settlement.reason is not None:
+        return _forgiveness_settlement_response(
+            settlement, ledger_id, rows, effective_forgiveness, transaction_ids
+        )
+    result = _cash_settlement_result(settlement, ledger_id, rows, transaction_ids)
+    return await _settlement_scope_response(session, settlement, result)
+
+
+def _settlement_projection(
+    settlement: FinanceSettlement,
+) -> tuple[ColumnElement[bool], ColumnElement[Decimal]]:
     prior = aliased(FinanceSettlementAllocation)
     resolution_through_receipt = (
         select(
@@ -594,23 +626,36 @@ async def inspect_settlement(
             )
         )
     )
-    rows = (
-        await session.execute(
-            select(
-                FinanceSettlementAllocation,
-                FinanceObligation,
-                FinanceAdvance,
-                remaining_projection,
-                preserve_original_remaining,
+    return preserve_original_remaining, remaining_projection
+
+
+type _SettlementRow = Row[Any, Any, Any, Any, Any]
+
+
+async def _settlement_inspection_rows(
+    session: AsyncSession, settlement: FinanceSettlement, settlement_id: UUID
+) -> tuple[list[_SettlementRow], list[UUID]]:
+    preserve_original_remaining, remaining_projection = _settlement_projection(settlement)
+    rows = list(
+        (
+            await session.execute(
+                select(
+                    FinanceSettlementAllocation,
+                    FinanceObligation,
+                    FinanceAdvance,
+                    remaining_projection,
+                    preserve_original_remaining,
+                )
+                .join(
+                    FinanceObligation,
+                    FinanceObligation.id == FinanceSettlementAllocation.obligation_id,
+                )
+                .join(FinanceAdvance, FinanceAdvance.id == FinanceObligation.advance_id)
+                .where(FinanceSettlementAllocation.settlement_id == settlement_id)
+                .order_by(FinanceSettlementAllocation.position)
             )
-            .join(
-                FinanceObligation, FinanceObligation.id == FinanceSettlementAllocation.obligation_id
-            )
-            .join(FinanceAdvance, FinanceAdvance.id == FinanceObligation.advance_id)
-            .where(FinanceSettlementAllocation.settlement_id == settlement_id)
-            .order_by(FinanceSettlementAllocation.position)
-        )
-    ).all()
+        ).all()
+    )
     transaction_ids = [
         allocation.transaction_id
         for allocation, *_ in rows
@@ -632,162 +677,172 @@ async def inspect_settlement(
         )
     )
     transaction_ids.extend(correction_transactions)
-    forgiven, restated_forgiveness = allocation_amount_totals(
-        (a.forgiven, a.effective_forgiven) for a, *_ in rows if a.kind == "forgiveness"
-    )
-    effective_forgiveness = (
-        money_response(restated_forgiveness, settlement.currency)
-        if restated_forgiveness is not None
-        else None
-    )
-    if settlement.reason is not None and settlement.receiving_account_id is not None:
-        assert settlement.selected_obligation_ids is not None
-        combined_allocations: list[
-            CombinedCashAllocationResponse | ForgivenessAllocationResponse
-        ] = []
-        forgiven_by_obligation = {
-            a.obligation_id: a.effective_forgiven
-            if a.effective_forgiven is not None
-            else a.forgiven
-            for a, *_ in rows
-            if a.kind == "forgiveness"
-        }
-        for allocation, obligation, advance, remaining, _ in rows:
-            assert remaining is not None
-            if allocation.kind == "forgiveness":
-                combined_allocations.append(
-                    ForgivenessAllocationResponse(
-                        position=allocation.position,
-                        obligationId=obligation.id,
-                        advanceId=advance.id,
-                        sourceDate=advance.transaction_date,
-                        remainingAfter=money_response(
-                            allocation.remaining_after, settlement.currency
-                        ),
-                        effectiveRemainingAfter=_effective_remaining_after(
-                            allocation, remaining, settlement.currency
-                        ),
-                        forgiven=money_response(allocation.forgiven, settlement.currency),
-                        effectiveForgiven=money_response(
-                            allocation.effective_forgiven, settlement.currency
-                        )
-                        if allocation.effective_forgiven is not None
-                        else None,
-                    )
-                )
-            else:
-                # The cash stage precedes this Settlement's forgiveness on the same debt.
-                forgiven_here = forgiven_by_obligation.get(obligation.id, Decimal(0))
-                combined_allocations.append(
-                    CombinedCashAllocationResponse(
-                        position=allocation.position,
-                        obligationId=obligation.id,
-                        advanceId=advance.id,
-                        sourceDate=advance.transaction_date,
-                        remainingAfter=money_response(
-                            allocation.remaining_after, settlement.currency
-                        ),
-                        effectiveRemainingAfter=_effective_remaining_after(
-                            allocation,
-                            subtract(remaining, forgiven_here.copy_negate()),
-                            settlement.currency,
-                        ),
-                        cashPaid=money_response(allocation.cash_paid, settlement.currency),
-                        effectiveCashPaid=money_response(
-                            allocation.effective_cash_paid, settlement.currency
-                        )
-                        if allocation.effective_cash_paid is not None
-                        else None,
-                    )
-                )
-        origin = await session.get(FinanceCreditOrigin, settlement.id)
-        income = await session.get(FinanceSettlementIncome, settlement.id)
-        if income is not None:
-            transaction_ids.append(income.transaction_id)
-        credit_origin = (
-            await _link_receipt_credit(session, settlement, origin, transaction_ids)
-            if origin is not None
-            else None
-        )
-        return CombinedSettlementResponse(
-            id=settlement.id,
-            cancelled=True if settlement.cancelled else None,
-            effectiveAmount=money_response(Decimal(0), settlement.currency)
-            if settlement.cancelled
-            else None,
-            ledgerId=ledger_id,
-            participantId=settlement.participant_id,
-            originalParticipantId=settlement.original_participant_id,
-            receivingAccountId=settlement.receiving_account_id,
-            transactionDate=settlement.transaction_date,
-            originalTransactionDate=settlement.original_transaction_date,
-            amount=money_response(settlement.amount, settlement.currency),
-            forgivenessAmount=money_response(forgiven, settlement.currency),
-            effectiveCashAmount=money_response(
-                Decimal(0)
-                if settlement.cancelled
-                else settlement.effective_cash_amount or Decimal(0),
-                settlement.currency,
-            )
-            if settlement.cancelled or settlement.effective_cash_amount is not None
-            else None,
-            effectiveForgivenessAmount=effective_forgiveness,
-            acceptedSurplus=money_response(income.amount, settlement.currency) if income else None,
-            incomeTransactionId=income.transaction_id if income else None,
-            reason=settlement.reason,
-            note=settlement.note,
-            confirmedAt=settlement.confirmed_at,
-            confirmationOrder=settlement.confirmation_order,
-            selectedObligationIds=settlement.selected_obligation_ids,
-            transactionIds=transaction_ids,
-            allocations=combined_allocations,
-            creditOrigin=credit_origin,
-        )
-    if settlement.reason is not None:
-        assert settlement.selected_obligation_ids is not None
-        return ForgivenessResponse(
-            id=settlement.id,
-            cancelled=True if settlement.cancelled else None,
-            effectiveAmount=money_response(Decimal(0), settlement.currency)
-            if settlement.cancelled
-            else None,
-            ledgerId=ledger_id,
-            participantId=settlement.participant_id,
-            originalParticipantId=settlement.original_participant_id,
-            transactionDate=settlement.transaction_date,
-            originalTransactionDate=settlement.original_transaction_date,
-            amount=money_response(settlement.amount, settlement.currency),
-            effectiveForgivenessAmount=effective_forgiveness,
-            reason=settlement.reason,
-            note=settlement.note,
-            confirmedAt=settlement.confirmed_at,
-            confirmationOrder=settlement.confirmation_order,
-            selectedObligationIds=settlement.selected_obligation_ids,
-            transactionIds=transaction_ids,
-            allocations=[
+    return rows, transaction_ids
+
+
+async def _combined_settlement_response(
+    session: AsyncSession,
+    settlement: FinanceSettlement,
+    ledger_id: UUID,
+    rows: Sequence[_SettlementRow],
+    forgiven: Decimal,
+    effective_forgiveness: MoneyResponse | None,
+    transaction_ids: list[UUID],
+) -> CombinedSettlementResponse:
+    assert settlement.selected_obligation_ids is not None
+    assert settlement.receiving_account_id is not None
+    assert settlement.reason is not None
+    combined_allocations: list[CombinedCashAllocationResponse | ForgivenessAllocationResponse] = []
+    forgiven_by_obligation = {
+        a.obligation_id: a.effective_forgiven if a.effective_forgiven is not None else a.forgiven
+        for a, *_ in rows
+        if a.kind == "forgiveness"
+    }
+    for allocation, obligation, advance, remaining, _ in rows:
+        assert remaining is not None
+        if allocation.kind == "forgiveness":
+            combined_allocations.append(
                 ForgivenessAllocationResponse(
                     position=allocation.position,
                     obligationId=obligation.id,
                     advanceId=advance.id,
                     sourceDate=advance.transaction_date,
+                    remainingAfter=money_response(allocation.remaining_after, settlement.currency),
+                    effectiveRemainingAfter=_effective_remaining_after(
+                        allocation, remaining, settlement.currency
+                    ),
                     forgiven=money_response(allocation.forgiven, settlement.currency),
                     effectiveForgiven=money_response(
                         allocation.effective_forgiven, settlement.currency
                     )
                     if allocation.effective_forgiven is not None
                     else None,
+                )
+            )
+        else:
+            # The cash stage precedes this Settlement's forgiveness on the same debt.
+            forgiven_here = forgiven_by_obligation.get(obligation.id, Decimal(0))
+            combined_allocations.append(
+                CombinedCashAllocationResponse(
+                    position=allocation.position,
+                    obligationId=obligation.id,
+                    advanceId=advance.id,
+                    sourceDate=advance.transaction_date,
                     remainingAfter=money_response(allocation.remaining_after, settlement.currency),
                     effectiveRemainingAfter=_effective_remaining_after(
-                        allocation, remaining, settlement.currency
+                        allocation,
+                        subtract(remaining, forgiven_here.copy_negate()),
+                        settlement.currency,
+                    ),
+                    cashPaid=money_response(allocation.cash_paid, settlement.currency),
+                    effectiveCashPaid=money_response(
+                        allocation.effective_cash_paid, settlement.currency
                     )
-                    if remaining is not None
+                    if allocation.effective_cash_paid is not None
                     else None,
                 )
-                for allocation, obligation, advance, remaining, _ in rows
-            ],
+            )
+    origin = await session.get(FinanceCreditOrigin, settlement.id)
+    income = await session.get(FinanceSettlementIncome, settlement.id)
+    if income is not None:
+        transaction_ids.append(income.transaction_id)
+    credit_origin = (
+        await _link_receipt_credit(session, settlement, origin, transaction_ids)
+        if origin is not None
+        else None
+    )
+    return CombinedSettlementResponse(
+        id=settlement.id,
+        cancelled=True if settlement.cancelled else None,
+        effectiveAmount=money_response(Decimal(0), settlement.currency)
+        if settlement.cancelled
+        else None,
+        ledgerId=ledger_id,
+        participantId=settlement.participant_id,
+        originalParticipantId=settlement.original_participant_id,
+        receivingAccountId=settlement.receiving_account_id,
+        transactionDate=settlement.transaction_date,
+        originalTransactionDate=settlement.original_transaction_date,
+        amount=money_response(settlement.amount, settlement.currency),
+        forgivenessAmount=money_response(forgiven, settlement.currency),
+        effectiveCashAmount=money_response(
+            Decimal(0) if settlement.cancelled else settlement.effective_cash_amount or Decimal(0),
+            settlement.currency,
         )
+        if settlement.cancelled or settlement.effective_cash_amount is not None
+        else None,
+        effectiveForgivenessAmount=effective_forgiveness,
+        acceptedSurplus=money_response(income.amount, settlement.currency) if income else None,
+        incomeTransactionId=income.transaction_id if income else None,
+        reason=settlement.reason,
+        note=settlement.note,
+        confirmedAt=settlement.confirmed_at,
+        confirmationOrder=settlement.confirmation_order,
+        selectedObligationIds=settlement.selected_obligation_ids,
+        transactionIds=transaction_ids,
+        allocations=combined_allocations,
+        creditOrigin=credit_origin,
+    )
+
+
+def _forgiveness_settlement_response(
+    settlement: FinanceSettlement,
+    ledger_id: UUID,
+    rows: Sequence[_SettlementRow],
+    effective_forgiveness: MoneyResponse | None,
+    transaction_ids: list[UUID],
+) -> ForgivenessResponse:
+    assert settlement.selected_obligation_ids is not None
+    assert settlement.reason is not None
+    return ForgivenessResponse(
+        id=settlement.id,
+        cancelled=True if settlement.cancelled else None,
+        effectiveAmount=money_response(Decimal(0), settlement.currency)
+        if settlement.cancelled
+        else None,
+        ledgerId=ledger_id,
+        participantId=settlement.participant_id,
+        originalParticipantId=settlement.original_participant_id,
+        transactionDate=settlement.transaction_date,
+        originalTransactionDate=settlement.original_transaction_date,
+        amount=money_response(settlement.amount, settlement.currency),
+        effectiveForgivenessAmount=effective_forgiveness,
+        reason=settlement.reason,
+        note=settlement.note,
+        confirmedAt=settlement.confirmed_at,
+        confirmationOrder=settlement.confirmation_order,
+        selectedObligationIds=settlement.selected_obligation_ids,
+        transactionIds=transaction_ids,
+        allocations=[
+            ForgivenessAllocationResponse(
+                position=allocation.position,
+                obligationId=obligation.id,
+                advanceId=advance.id,
+                sourceDate=advance.transaction_date,
+                forgiven=money_response(allocation.forgiven, settlement.currency),
+                effectiveForgiven=money_response(allocation.effective_forgiven, settlement.currency)
+                if allocation.effective_forgiven is not None
+                else None,
+                remainingAfter=money_response(allocation.remaining_after, settlement.currency),
+                effectiveRemainingAfter=_effective_remaining_after(
+                    allocation, remaining, settlement.currency
+                )
+                if remaining is not None
+                else None,
+            )
+            for allocation, obligation, advance, remaining, _ in rows
+        ],
+    )
+
+
+def _cash_settlement_result(
+    settlement: FinanceSettlement,
+    ledger_id: UUID,
+    rows: Sequence[_SettlementRow],
+    transaction_ids: list[UUID],
+) -> SettlementResponse:
     assert settlement.receiving_account_id is not None
-    result = SettlementResponse(
+    return SettlementResponse(
         id=settlement.id,
         cancelled=True if settlement.cancelled else None,
         effectiveAmount=money_response(Decimal(0), settlement.currency)
@@ -840,6 +895,11 @@ async def inspect_settlement(
             for allocation, obligation, advance, remaining, retain_original in rows
         ],
     )
+
+
+async def _settlement_scope_response(
+    session: AsyncSession, settlement: FinanceSettlement, result: SettlementResponse
+) -> SettlementSource:
     scope = (
         {"selectedObligationIds": settlement.selected_obligation_ids}
         if settlement.selected_obligation_ids
