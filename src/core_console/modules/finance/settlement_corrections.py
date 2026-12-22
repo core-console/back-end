@@ -21,17 +21,13 @@ from core_console.modules.finance.advance_correction_schemas import (
 )
 from core_console.modules.finance.advance_protection import require_unmanaged_accounts
 from core_console.modules.finance.advance_schemas import ObligationResponse
-from core_console.modules.finance.advances import (
-    _money,
-    _problem,
-    list_participant_obligations,
-    require_advance_ledger,
-)
+from core_console.modules.finance.advances import list_participant_obligations
 from core_console.modules.finance.credit_application_models import (
     FinanceCreditApplicationAllocation,
 )
 from core_console.modules.finance.credit_returns import credit_returns_by_origin
-from core_console.modules.finance.credits import _credit_origins, credit_applications_by_origin
+from core_console.modules.finance.credits import credit_applications_by_origin, credit_origins
+from core_console.modules.finance.errors import problem
 from core_console.modules.finance.models import (
     FinanceAccount,
     FinanceAccountMovement,
@@ -40,10 +36,12 @@ from core_console.modules.finance.models import (
     FinanceTransaction,
 )
 from core_console.modules.finance.money import subtract_money_amounts_exact as subtract
+from core_console.modules.finance.projections import money_response
 from core_console.modules.finance.queries import (
     get_finance_account_balance,
     get_finance_account_for_update,
     get_finance_category,
+    require_advance_ledger,
 )
 from core_console.modules.finance.settlement_correction_models import (
     FinanceSettlementCorrection,
@@ -89,9 +87,9 @@ async def _source(
         .execution_options(populate_existing=True)
     )
     if row is None:
-        raise _problem(404, "finance_settlement_not_found", "Settlement was not found.")
+        raise problem(404, "finance_settlement_not_found", "Settlement was not found.")
     if require_correctable and (row.action_kind != "standard" or row.cancelled):
-        raise _problem(
+        raise problem(
             409,
             "finance_settlement_correction_ineligible",
             "This Settlement no longer supports original-fact Corrections.",
@@ -124,15 +122,15 @@ async def _facts(session: AsyncSession, source: FinanceSettlement) -> ReceiptCor
         CorrectionCashAllocation(
             position=a.position,
             obligationId=a.obligation_id,
-            originalCashPaid=_money(a.cash_paid, source.currency),
-            cashPaid=_money(
+            originalCashPaid=money_response(a.cash_paid, source.currency),
+            cashPaid=money_response(
                 a.effective_cash_paid if a.effective_cash_paid is not None else a.cash_paid,
                 source.currency,
             ),
-            originalForgiven=_money(a.forgiven, source.currency)
+            originalForgiven=money_response(a.forgiven, source.currency)
             if a.kind == "forgiveness"
             else None,
-            forgiven=_money(
+            forgiven=money_response(
                 a.effective_forgiven if a.effective_forgiven is not None else a.forgiven,
                 source.currency,
             )
@@ -155,11 +153,15 @@ async def _facts(session: AsyncSession, source: FinanceSettlement) -> ReceiptCor
         if allocation.forgiven:
             forgiven = _add(forgiven, Decimal(allocation.forgiven.amount))
     return ReceiptCorrectionFacts(
-        amount=_money(cash if source.reason is not None else source.amount, source.currency),
-        forgivenessAmount=_money(forgiven, source.currency) if source.reason is not None else None,
+        amount=money_response(
+            cash if source.reason is not None else source.amount, source.currency
+        ),
+        forgivenessAmount=money_response(forgiven, source.currency)
+        if source.reason is not None
+        else None,
         allocations=allocations,
-        retainedCredit=_money(retained, source.currency),
-        acceptedSurplus=_money(surplus, source.currency),
+        retainedCredit=money_response(retained, source.currency),
+        acceptedSurplus=money_response(surplus, source.currency),
         categoryId=category_id,
     )
 
@@ -252,16 +254,16 @@ async def _read_financial_effects(
                 movements=[
                     CorrectionMovement(
                         accountId=m.account_id,
-                        amount=_money(m.amount, m.currency),
+                        amount=money_response(m.amount, m.currency),
                         role=cast(Literal["source", "destination", "primary"], m.role),
                     )
                     for m in movements
                 ],
-                income=_money(
+                income=money_response(
                     allocation.amount if allocation and tx.kind == "income" else Decimal(0),
                     currency,
                 ),
-                expense=_money(allocation.amount, currency)
+                expense=money_response(allocation.amount, currency)
                 if allocation and tx.kind == "expense"
                 else None,
                 categoryId=allocation.category_id if allocation else None,
@@ -289,18 +291,18 @@ def _transfer(
         kind="internalTransfer",
         transactionDate=source.transaction_date,
         note=source.note,
-        income=_money(Decimal(0), source.currency),
+        income=money_response(Decimal(0), source.currency),
         categoryId=None,
         movements=sorted(
             [
                 CorrectionMovement(
                     accountId=account_id,
-                    amount=_money(managed, source.currency),
+                    amount=money_response(managed, source.currency),
                     role="source" if delta > 0 else "destination",
                 ),
                 CorrectionMovement(
                     accountId=receiving.id,
-                    amount=_money(cash, source.currency),
+                    amount=money_response(cash, source.currency),
                     role="destination" if delta > 0 else "source",
                 ),
             ],
@@ -318,13 +320,13 @@ def _release_application(
     *,
     note: str = "Credit application restated by receipt correction",
 ) -> ReceiptFinancialEffect:
-    money = _money(amount, application.currency)
+    money = money_response(amount, application.currency)
     return ReceiptFinancialEffect(
         transactionId=id,
         kind="internalTransfer",
         transactionDate=application.transaction_date,
         note=note,
-        income=_money(Decimal(0), application.currency),
+        income=money_response(Decimal(0), application.currency),
         categoryId=None,
         movements=sorted(
             [
@@ -393,7 +395,7 @@ def _correct_allocations(
             forgiven[o.id] = _add(forgiven[o.id], extra)
             left = subtract(left, extra)
         if left:
-            raise _problem(
+            raise problem(
                 422,
                 "validation_error",
                 "Corrected forgiveness exceeds debt in the original selected scope after cash.",
@@ -410,7 +412,7 @@ def _correct_allocations(
         result.append(
             a.model_copy(
                 update={
-                    "forgiven" if is_forgiveness else "cash_paid": _money(
+                    "forgiven" if is_forgiveness else "cash_paid": money_response(
                         (forgiven if is_forgiveness else paid)[a.obligation_id], currency
                     )
                 }
@@ -424,10 +426,10 @@ def _correct_allocations(
                     CorrectionCashAllocation(
                         position=len(result) + 1,
                         obligationId=id,
-                        originalCashPaid=_money(zero, currency),
-                        cashPaid=_money(zero if is_forgiveness else value, currency),
-                        originalForgiven=_money(zero, currency) if is_forgiveness else None,
-                        forgiven=_money(value, currency) if is_forgiveness else None,
+                        originalCashPaid=money_response(zero, currency),
+                        cashPaid=money_response(zero if is_forgiveness else value, currency),
+                        originalForgiven=money_response(zero, currency) if is_forgiveness else None,
+                        forgiven=money_response(value, currency) if is_forgiveness else None,
                     )
                 )
     return result
@@ -465,7 +467,7 @@ async def preview_settlement_correction(
         else isinstance(draft, SettlementCorrectionDraftV2)
     )
     if has_forgiveness != (source.reason is not None):
-        raise _problem(
+        raise problem(
             409,
             "finance_settlement_correction_ineligible",
             "Use the Correction command for the original Settlement kind.",
@@ -504,7 +506,7 @@ async def preview_settlement_correction(
             for id in scope
         )
     ):
-        raise _problem(
+        raise problem(
             409,
             "finance_settlement_correction_ineligible",
             "The original selected scope cannot be established from the confirmed Settlement.",
@@ -549,7 +551,7 @@ async def preview_settlement_correction(
             or source.receiving_account_id != receiving_account_id
             or (origin and origin.liability_account_id not in account_ids)
         ):
-            raise _problem(
+            raise problem(
                 409,
                 "finance_settlement_correction_preview_stale",
                 "Receipt credit changed. Refresh the complete preview.",
@@ -566,7 +568,7 @@ async def preview_settlement_correction(
         if any(
             obligations[row.obligation_id].receivable_account_id not in account_ids for row in rows
         ):
-            raise _problem(
+            raise problem(
                 409,
                 "finance_settlement_correction_preview_stale",
                 "Receipt Allocations changed. Refresh the complete preview.",
@@ -575,7 +577,7 @@ async def preview_settlement_correction(
             obligations[a.obligation_id].receivable_account_id not in account_ids
             for a, _ in applications
         ):
-            raise _problem(
+            raise problem(
                 409,
                 "finance_settlement_correction_preview_stale",
                 "Receipt Credit applications changed. Refresh the complete preview.",
@@ -583,7 +585,7 @@ async def preview_settlement_correction(
     if date_intent is None:
         transaction_date = source.transaction_date
     credits = (
-        await _credit_origins(session, ledger_id, source.participant_id)
+        await credit_origins(session, ledger_id, source.participant_id)
         if origin or date_intent or attributed_to
         else []
     )
@@ -597,10 +599,10 @@ async def preview_settlement_correction(
         applications = [(a, settlement) for a, settlement in applications if a.applied > 0]
     currency = source.currency
     if isinstance(draft, SettlementCorrectionDraftV1) and draft.amount.currency != currency:
-        raise _problem(422, "validation_error", "A Correction cannot change the receipt currency.")
+        raise problem(422, "validation_error", "A Correction cannot change the receipt currency.")
     before = await _facts(session, source)
     if attributed_to and attributed_to not in participants:
-        raise _problem(404, "finance_participant_not_found", "Corrected Participant was not found.")
+        raise problem(404, "finance_participant_not_found", "Corrected Participant was not found.")
     consumed = Decimal(0)
     for allocation, _ in applications:
         consumed = _add(consumed, allocation.applied)
@@ -612,7 +614,7 @@ async def preview_settlement_correction(
         or Decimal(credit_source.available.amount)
         != subtract(subtract(Decimal(before.retained_credit.amount), consumed), returned)
     ):
-        raise _problem(
+        raise problem(
             409,
             "finance_settlement_correction_preview_stale",
             "Receipt Credit changed. Refresh the complete preview.",
@@ -733,7 +735,7 @@ async def preview_settlement_correction(
         ):
             if obligation.remaining.currency == currency:
                 target_outstanding = _add(target_outstanding, Decimal(obligation.remaining.amount))
-        for receipt in await _credit_origins(session, ledger_id, attributed_to):
+        for receipt in await credit_origins(session, ledger_id, attributed_to):
             if receipt.available.currency == currency:
                 target_available = _add(target_available, Decimal(receipt.available.amount))
         state["correctedParticipant"] = [
@@ -749,7 +751,7 @@ async def preview_settlement_correction(
         and isinstance(draft, (SettlementCorrectionCommandV1, SettlementDateCorrectionCommandV5))
         and token != draft.preview_token
     ):
-        raise _problem(
+        raise problem(
             409,
             "finance_settlement_correction_preview_stale",
             "Receipt facts or effects changed. Refresh the complete preview and confirm again.",
@@ -757,25 +759,25 @@ async def preview_settlement_correction(
     if attributed_to:
         assert isinstance(draft, SettlementAttributionCorrectionDraft)
         if not rows or attributed_to == source.participant_id:
-            raise _problem(
+            raise problem(
                 409,
                 "finance_settlement_correction_ineligible",
                 "Choose a different Participant for a Settlement with confirmed Allocations.",
             )
         if participants[attributed_to].status != "active":
-            raise _problem(
+            raise problem(
                 409,
                 "finance_participant_archived",
                 "New attribution requires an active Participant.",
             )
         if draft.amount.canonical() != before.amount.model_dump(mode="json"):
-            raise _problem(
+            raise problem(
                 422,
                 "validation_error",
                 "An attribution Correction preserves the actual receipt amount.",
             )
         if returns:
-            raise _problem(
+            raise problem(
                 409,
                 "finance_settlement_correction_ineligible",
                 "The corrected Participant conflicts with an actual Credit return on this receipt.",
@@ -786,7 +788,7 @@ async def preview_settlement_correction(
         and (Decimal(a.cash_paid.amount) or (a.forgiven and Decimal(a.forgiven.amount)))
         for a in before.allocations
     ):
-        raise _problem(
+        raise problem(
             409,
             "finance_settlement_correction_ineligible",
             "An original Allocation is outside the Settlement date eligibility.",
@@ -802,16 +804,16 @@ async def preview_settlement_correction(
         else Decimal(0)
     )
     if receiving is None and amount:
-        raise _problem(422, "validation_error", "Standalone forgiveness has no cash receipt.")
+        raise problem(422, "validation_error", "Standalone forgiveness has no cash receipt.")
     if (
         not (date_intent or attributed_to)
         and amount == Decimal(before.amount.amount)
         and forgiveness
         == Decimal(before.forgiveness_amount.amount if before.forgiveness_amount else "0")
     ):
-        raise _problem(422, "validation_error", "Enter a corrected amount for the original facts.")
+        raise problem(422, "validation_error", "Enter a corrected amount for the original facts.")
     if amount < returned:
-        raise _problem(
+        raise problem(
             409,
             "finance_settlement_correction_ineligible",
             "The corrected receipt cannot cover the actual Credit returned from this receipt.",
@@ -827,24 +829,24 @@ async def preview_settlement_correction(
         direct_release = max(Decimal(0), subtract(min(previous_paid, amount), cash_budget))
     if date_intent:
         if transaction_date == source.transaction_date:
-            raise _problem(422, "validation_error", "Enter a different Settlement date.")
+            raise problem(422, "validation_error", "Enter a different Settlement date.")
         if receiving and transaction_date < receiving.tracking_start_date:
-            raise _problem(
+            raise problem(
                 422, "validation_error", "Date precedes the receiving Account Tracking Start Date."
             )
         if any(r.transaction_date < transaction_date for r in returns):
-            raise _problem(
+            raise problem(
                 409,
                 "finance_settlement_correction_ineligible",
                 "The corrected receipt date would leave an actual Credit Return without backing.",
             )
         if any(s.transaction_date < transaction_date and a.applied for a, s in applications):
-            raise _problem(
+            raise problem(
                 409,
                 "finance_settlement_correction_ineligible",
                 "The corrected receipt date would follow an effective Credit Application it backs.",
             )
-        zero = _money(Decimal(0), currency)
+        zero = money_response(Decimal(0), currency)
         allocations_after = [
             a.model_copy(update={"cash_paid": zero} if a.forgiven is None else {"forgiven": zero})
             if a.obligation_id not in eligible_ids
@@ -856,7 +858,7 @@ async def preview_settlement_correction(
         allocations_after = _correct_allocations(source, before, scoped, Decimal(0), Decimal(0))
     elif source.original_participant_id:
         if forgiveness:
-            raise _problem(
+            raise problem(
                 409,
                 "finance_settlement_correction_ineligible",
                 "The confirmed scope does not contain an Obligation for this Participant.",
@@ -879,7 +881,7 @@ async def preview_settlement_correction(
             .limit(1)
         )
         if revised_dates:
-            raise _problem(
+            raise problem(
                 409,
                 "finance_settlement_correction_ineligible",
                 "The original order of selected debt without an Allocation cannot be established "
@@ -893,7 +895,7 @@ async def preview_settlement_correction(
         Decimal(before.accepted_surplus.amount) if date_intent or attributed_to else Decimal(0),
     )
     if excess < returned:
-        raise _problem(
+        raise problem(
             409,
             "finance_settlement_correction_ineligible",
             "The corrected Allocations cannot preserve the backing for the actual Credit return.",
@@ -916,7 +918,7 @@ async def preview_settlement_correction(
             and not (returned and disposition == "retainCredit")
         )
     ):
-        raise _problem(
+        raise problem(
             422,
             "validation_error",
             "Choose an explicit disposition for excess cash only; "
@@ -924,24 +926,24 @@ async def preview_settlement_correction(
         )
     if category_id is not None:
         if category is None:
-            raise _problem(404, "finance_category_not_found", "Income Category was not found.")
+            raise problem(404, "finance_category_not_found", "Income Category was not found.")
         if category.status != "active":
-            raise _problem(409, "finance_category_archived", "Income Category is archived.")
+            raise problem(409, "finance_category_archived", "Income Category is archived.")
     if date_intent:
         forgiveness = Decimal(0)
         for a in allocations_after:
             if a.forgiven is not None:
                 forgiveness = _add(forgiveness, Decimal(a.forgiven.amount))
     after = ReceiptCorrectionFacts(
-        amount=_money(amount, currency),
-        forgivenessAmount=_money(forgiveness, currency) if has_forgiveness else None,
+        amount=money_response(amount, currency),
+        forgivenessAmount=money_response(forgiveness, currency) if has_forgiveness else None,
         allocations=allocations_after,
-        retainedCredit=_money(
+        retainedCredit=money_response(
             excess if disposition == "retainCredit" else committed_credit, currency
         ),
         acceptedSurplus=before.accepted_surplus
         if date_intent or attributed_to
-        else _money(
+        else money_response(
             uncommitted_excess if disposition == "acceptIncome" else Decimal(0),
             currency,
         ),
@@ -979,11 +981,11 @@ async def preview_settlement_correction(
                         movements=[
                             CorrectionMovement(
                                 accountId=o.receivable_account_id,
-                                amount=_money(subtract(Decimal(0), value), currency),
+                                amount=money_response(subtract(Decimal(0), value), currency),
                                 role="primary",
                             )
                         ],
-                        income=_money(Decimal(0), currency),
+                        income=money_response(Decimal(0), currency),
                         expense=a.forgiven,
                         categoryId=None,
                     )
@@ -1028,8 +1030,8 @@ async def preview_settlement_correction(
             field = "cash_paid"
         obligations_after[o.id] = o.model_copy(
             update={
-                field: _money(_add(Decimal(getattr(o, field).amount), delta), currency),
-                "remaining": _money(subtract(Decimal(o.remaining.amount), delta), currency),
+                field: money_response(_add(Decimal(getattr(o, field).amount), delta), currency),
+                "remaining": money_response(subtract(Decimal(o.remaining.amount), delta), currency),
             }
         )
     credit_delta = subtract(
@@ -1085,10 +1087,10 @@ async def preview_settlement_correction(
                 )
                 obligations_after[obligation.id] = obligation.model_copy(
                     update={
-                        "credit_applied": _money(
+                        "credit_applied": money_response(
                             subtract(Decimal(obligation.credit_applied.amount), released), currency
                         ),
-                        "remaining": _money(
+                        "remaining": money_response(
                             _add(Decimal(obligation.remaining.amount), released), currency
                         ),
                     }
@@ -1101,10 +1103,10 @@ async def preview_settlement_correction(
                     obligationId=allocation.obligation_id,
                     position=allocation.position,
                     applicationTransactionId=allocation.transaction_id,
-                    originalApplied=_money(allocation.amount, currency),
-                    appliedBefore=_money(applied, currency),
-                    appliedAfter=_money(subtract(applied, released), currency),
-                    released=_money(released, currency),
+                    originalApplied=money_response(allocation.amount, currency),
+                    appliedBefore=money_response(applied, currency),
+                    appliedAfter=money_response(subtract(applied, released), currency),
+                    released=money_response(released, currency),
                     restatementTransactionId=effect_id,
                 )
             )
@@ -1118,16 +1120,18 @@ async def preview_settlement_correction(
             )
         credit_correction = ReceiptCreditCorrection(
             origin=credit_source,
-            availableAfter=_money(available_after, currency),
+            availableAfter=money_response(available_after, currency),
             applications=impacts,
             returns=returns,
-            directCashReleasedForReturns=_money(direct_release, currency) if returns else None,
+            directCashReleasedForReturns=money_response(direct_release, currency)
+            if returns
+            else None,
             participantPosition=CorrectionParticipantPosition(
                 participantId=source.participant_id,
-                outstandingReceivablesBefore=_money(outstanding_before, currency),
-                outstandingReceivablesAfter=_money(outstanding_after, currency),
-                availableCreditBefore=_money(available_before, currency),
-                availableCreditAfter=_money(
+                outstandingReceivablesBefore=money_response(outstanding_before, currency),
+                outstandingReceivablesAfter=money_response(outstanding_after, currency),
+                availableCreditBefore=money_response(available_before, currency),
+                availableCreditAfter=money_response(
                     _add(
                         available_before,
                         subtract(
@@ -1157,7 +1161,7 @@ async def preview_settlement_correction(
                 movements=[
                     CorrectionMovement(
                         accountId=receiving.id,
-                        amount=_money(
+                        amount=money_response(
                             Decimal(after.accepted_surplus.amount)
                             if receiving.nature == "asset"
                             else subtract(Decimal(0), Decimal(after.accepted_surplus.amount)),
@@ -1199,7 +1203,7 @@ async def preview_settlement_correction(
             != [e for e in effects_after if e.kind != "expense"]
         )
     ):
-        raise _problem(409, "finance_account_archived", "Receiving Account is archived.")
+        raise problem(409, "finance_account_archived", "Receiving Account is archived.")
     deltas: dict[UUID, Decimal] = {}
     for effects, negative in ((effects_before, True), (effects_after, False)):
         for e in effects:
@@ -1219,8 +1223,8 @@ async def preview_settlement_correction(
                 nature=cast(Literal["asset", "liability"], balance.account.nature)
                 if balance
                 else "liability",
-                balanceBefore=_money(current, currency),
-                balanceAfter=_money(_add(current, deltas[id]), currency),
+                balanceBefore=money_response(current, currency),
+                balanceAfter=money_response(_add(current, deltas[id]), currency),
             )
         )
     participant_positions = []
@@ -1236,10 +1240,12 @@ async def preview_settlement_correction(
         participant_positions = [
             CorrectionParticipantPosition(
                 participantId=source.participant_id,
-                outstandingReceivablesBefore=_money(outstanding_before, currency),
-                outstandingReceivablesAfter=_money(_add(outstanding_before, reopened), currency),
-                availableCreditBefore=_money(available_before, currency),
-                availableCreditAfter=_money(_add(available_before, credit_delta), currency),
+                outstandingReceivablesBefore=money_response(outstanding_before, currency),
+                outstandingReceivablesAfter=money_response(
+                    _add(outstanding_before, reopened), currency
+                ),
+                availableCreditBefore=money_response(available_before, currency),
+                availableCreditAfter=money_response(_add(available_before, credit_delta), currency),
             )
         ]
     if attributed_to:
@@ -1255,10 +1261,10 @@ async def preview_settlement_correction(
         participant_positions = [
             CorrectionParticipantPosition(
                 participantId=source_participant_id,
-                outstandingReceivablesBefore=_money(outstanding_before, currency),
-                outstandingReceivablesAfter=_money(source_receivables_after, currency),
-                availableCreditBefore=_money(available_before, currency),
-                availableCreditAfter=_money(
+                outstandingReceivablesBefore=money_response(outstanding_before, currency),
+                outstandingReceivablesAfter=money_response(source_receivables_after, currency),
+                availableCreditBefore=money_response(available_before, currency),
+                availableCreditAfter=money_response(
                     subtract(
                         available_before,
                         Decimal(credit_source.available.amount) if credit_source else Decimal(0),
@@ -1268,10 +1274,10 @@ async def preview_settlement_correction(
             ),
             CorrectionParticipantPosition(
                 participantId=attributed_to,
-                outstandingReceivablesBefore=_money(target_outstanding, currency),
-                outstandingReceivablesAfter=_money(target_outstanding, currency),
-                availableCreditBefore=_money(target_available, currency),
-                availableCreditAfter=_money(
+                outstandingReceivablesBefore=money_response(target_outstanding, currency),
+                outstandingReceivablesAfter=money_response(target_outstanding, currency),
+                availableCreditBefore=money_response(target_available, currency),
+                availableCreditAfter=money_response(
                     _add(target_available, Decimal(after.retained_credit.amount)), currency
                 ),
             ),
@@ -1318,11 +1324,11 @@ async def _preview_receiving_account(
     old_id = source.receiving_account_id
     new_id = draft.corrected_receiving_account_id
     if old_id is None:
-        raise _problem(409, "finance_settlement_correction_ineligible", "There is no cash receipt.")
+        raise problem(409, "finance_settlement_correction_ineligible", "There is no cash receipt.")
     if old_id == new_id:
         if lock:
             raise _stale_receipt()
-        raise _problem(422, "validation_error", "Select a different receiving Account.")
+        raise problem(422, "validation_error", "Select a different receiving Account.")
     participant_id = source.participant_id
     participant_ids = {participant_id}
     if source.original_participant_id:
@@ -1353,12 +1359,12 @@ async def _preview_receiving_account(
     new = await get_finance_account_balance(session, ledger_id=ledger_id, account_id=new_id)
     assert old is not None
     if new is None:
-        raise _problem(404, "finance_account_not_found", "Receiving Account was not found.")
+        raise problem(404, "finance_account_not_found", "Receiving Account was not found.")
     await require_unmanaged_accounts(session, [new_id])
     if new.account.status != "active":
         if lock:
             raise _stale_receipt()
-        raise _problem(409, "finance_account_archived", "Receiving Account is archived.")
+        raise problem(409, "finance_account_archived", "Receiving Account is archived.")
     currency = source.currency
     if (
         new.account.currency != currency
@@ -1366,13 +1372,13 @@ async def _preview_receiving_account(
     ):
         if lock:
             raise _stale_receipt()
-        raise _problem(
+        raise problem(
             422, "validation_error", "Receiving Account must match receipt currency and date."
         )
     facts = await _facts(session, source)
     amount = Decimal(facts.amount.amount)
     if amount <= 0:
-        raise _problem(409, "finance_settlement_correction_ineligible", "There is no cash receipt.")
+        raise problem(409, "finance_settlement_correction_ineligible", "There is no cash receipt.")
 
     # The receipt can be represented by several signed movements after earlier Corrections.
     # Keep each existing Transaction and change only its receipt-side movement.
@@ -1388,7 +1394,7 @@ async def _preview_receiving_account(
                 movement = movement.model_copy(
                     update={
                         "account_id": new_id,
-                        "amount": _money(
+                        "amount": money_response(
                             delta
                             if old.account.nature == new.account.nature
                             else delta.copy_negate(),
@@ -1407,13 +1413,13 @@ async def _preview_receiving_account(
     old_delta = amount if old.account.nature == "asset" else amount.copy_negate()
     new_delta = amount if new.account.nature == "asset" else amount.copy_negate()
     if receipt_delta != old_delta:
-        raise _problem(
+        raise problem(
             409,
             "finance_settlement_correction_ineligible",
             "The linked cash receipt does not reconcile.",
         )
 
-    credits = await _credit_origins(session, ledger_id, participant_id)
+    credits = await credit_origins(session, ledger_id, participant_id)
     origin = next((item for item in credits if item.settlement_id == source.id), None)
     applications = (
         (await credit_applications_by_origin(session, {source.id})).get(source.id, [])
@@ -1443,10 +1449,10 @@ async def _preview_receiving_account(
             available = _add(available, Decimal(credit.available.amount))
     position = CorrectionParticipantPosition(
         participantId=participant_id,
-        outstandingReceivablesBefore=_money(outstanding, currency),
-        outstandingReceivablesAfter=_money(outstanding, currency),
-        availableCreditBefore=_money(available, currency),
-        availableCreditAfter=_money(available, currency),
+        outstandingReceivablesBefore=money_response(outstanding, currency),
+        outstandingReceivablesAfter=money_response(outstanding, currency),
+        availableCreditBefore=money_response(available, currency),
+        availableCreditAfter=money_response(available, currency),
     )
     credit_correction = None
     if origin:
@@ -1461,10 +1467,10 @@ async def _preview_receiving_account(
                     obligationId=allocation.obligation_id,
                     position=allocation.position,
                     applicationTransactionId=allocation.transaction_id,
-                    originalApplied=_money(allocation.amount, currency),
-                    appliedBefore=_money(allocation.applied, currency),
-                    appliedAfter=_money(allocation.applied, currency),
-                    released=_money(Decimal(0), currency),
+                    originalApplied=money_response(allocation.amount, currency),
+                    appliedBefore=money_response(allocation.applied, currency),
+                    appliedAfter=money_response(allocation.applied, currency),
+                    released=money_response(Decimal(0), currency),
                     restatementTransactionId=None,
                 )
                 for allocation, application in applications
@@ -1502,8 +1508,8 @@ async def _preview_receiving_account(
             CorrectionAccountEffect(
                 accountId=balance.account.id,
                 nature=cast(Literal["asset", "liability"], balance.account.nature),
-                balanceBefore=_money(balance.current_balance, currency),
-                balanceAfter=_money(_add(balance.current_balance, delta), currency),
+                balanceBefore=money_response(balance.current_balance, currency),
+                balanceAfter=money_response(_add(balance.current_balance, delta), currency),
             )
             for balance, delta in ((old, old_delta.copy_negate()), (new, new_delta))
         ],
@@ -1536,7 +1542,7 @@ async def _revision(session: AsyncSession, settlement_id: UUID) -> int:
 
 
 def _stale_receipt() -> ApplicationProblem:
-    return _problem(
+    return problem(
         409,
         "finance_settlement_correction_preview_stale",
         "Receipt facts or effects changed. Refresh the complete preview and confirm again.",
@@ -1862,7 +1868,7 @@ async def inspect_settlement_correction(
         )
     )
     if row is None:
-        raise _problem(
+        raise problem(
             404, "finance_settlement_correction_not_found", "Settlement Correction was not found."
         )
     return _response(row)

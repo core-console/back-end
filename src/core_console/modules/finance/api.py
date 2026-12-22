@@ -1,13 +1,10 @@
 """Finance HTTP routes."""
 
-from collections.abc import Awaitable
-from decimal import Decimal
 from http import HTTPStatus
 from typing import Annotated, Literal, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Query
-from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_console.database.dependencies import get_session
@@ -17,7 +14,7 @@ from core_console.modules.finance.history_schemas import (
     TransactionHistoryPageResponse,
 )
 from core_console.modules.finance.models import FinanceCategory, FinanceLedger, FinanceParticipant
-from core_console.modules.finance.money import CurrencyCode, Money
+from core_console.modules.finance.money import CurrencyCode
 from core_console.modules.finance.overview_schemas import (
     DayActivityByCurrencyResponse,
     FinanceOverviewDayResponse,
@@ -27,6 +24,7 @@ from core_console.modules.finance.overview_schemas import (
     IncomeExpenseByCurrencyResponse,
     TransactionCountByKindResponse,
 )
+from core_console.modules.finance.projections import money_response
 from core_console.modules.finance.queries import (
     FinanceAccountBalance,
     FinanceTransactionDetail,
@@ -53,7 +51,6 @@ from core_console.modules.finance.schemas import (
     IncomeTransactionResponse,
     InternalTransferTransactionResponse,
     LedgerResponse,
-    MoneyResponse,
     ParticipantNameRequest,
     ParticipantResponse,
     ReplaceBalanceAdjustmentRequest,
@@ -65,26 +62,6 @@ from core_console.modules.finance.schemas import (
 )
 from core_console.modules.finance.service import (
     BalanceAdjustmentResult,
-    FinanceAccountArchivedError,
-    FinanceAccountBalanceChangedError,
-    FinanceAccountNotFoundError,
-    FinanceAccountSemanticsChangedError,
-    FinanceAccountSemanticsLockedError,
-    FinanceCategoryArchivedError,
-    FinanceCategoryNameConflictError,
-    FinanceCategoryNotFoundError,
-    FinanceLedgerNameConflictError,
-    FinanceLedgerNotFoundError,
-    FinanceParticipantNotFoundError,
-    FinanceTransactionKindImmutableError,
-    FinanceTransactionNotFoundError,
-    InvalidFinanceAccountMoneyError,
-    InvalidFinanceAccountNameError,
-    InvalidFinanceAccountTrackingStartDateError,
-    InvalidFinanceCategoryNameError,
-    InvalidFinanceLedgerNameError,
-    InvalidFinanceParticipantNameError,
-    InvalidFinanceTransactionError,
     archive_finance_account,
     archive_finance_category,
     archive_finance_participant,
@@ -109,47 +86,21 @@ from core_console.modules.finance.service import (
     update_finance_category,
     update_finance_ledger,
 )
-from core_console.modules.users.dependencies import is_database_unavailable, require_active_user
+from core_console.modules.finance.workflow import (
+    finance_problem_for,
+    run_finance_workflow,
+)
+from core_console.modules.users.dependencies import require_active_user
 from core_console.modules.users.identity import CurrentUser
-from core_console.problems import ApplicationProblem, ProblemDetails
+from core_console.problems import ProblemDetails
 
 router = APIRouter(prefix="/api/finance", tags=["Finance"])
-
-type _FinanceApplicationError = (
-    FinanceAccountArchivedError
-    | FinanceAccountBalanceChangedError
-    | FinanceAccountNotFoundError
-    | FinanceAccountSemanticsLockedError
-    | FinanceAccountSemanticsChangedError
-    | FinanceCategoryArchivedError
-    | FinanceCategoryNameConflictError
-    | FinanceCategoryNotFoundError
-    | FinanceLedgerNameConflictError
-    | FinanceLedgerNotFoundError
-    | FinanceParticipantNotFoundError
-    | FinanceTransactionNotFoundError
-    | FinanceTransactionKindImmutableError
-    | InvalidFinanceAccountMoneyError
-    | InvalidFinanceAccountNameError
-    | InvalidFinanceAccountTrackingStartDateError
-    | InvalidFinanceCategoryNameError
-    | InvalidFinanceLedgerNameError
-    | InvalidFinanceParticipantNameError
-    | InvalidFinanceTransactionError
-)
 
 
 def _to_ledger_response(ledger: FinanceLedger) -> LedgerResponse:
     """Map persistence state to the closed public Ledger projection."""
 
     return LedgerResponse(id=ledger.id, name=ledger.name)
-
-
-def _to_money_response(amount: Decimal, currency: str) -> MoneyResponse:
-    """Map exact persistence state to canonical public Money."""
-
-    money = Money(amount=amount, currency=cast(CurrencyCode, currency))
-    return MoneyResponse(amount=money.canonical_amount, currency=money.currency)
 
 
 def _to_account_response(balance: FinanceAccountBalance) -> AccountResponse:
@@ -161,9 +112,9 @@ def _to_account_response(balance: FinanceAccountBalance) -> AccountResponse:
         name=account.name,
         nature=cast(Literal["asset", "liability"], account.nature),
         currency=cast(CurrencyCode, account.currency),
-        openingBalance=_to_money_response(account.opening_balance, account.currency),
+        openingBalance=money_response(account.opening_balance, account.currency),
         trackingStartDate=account.tracking_start_date,
-        currentBalance=_to_money_response(balance.current_balance, account.currency),
+        currentBalance=money_response(balance.current_balance, account.currency),
         status=cast(Literal["active", "archived"], account.status),
     )
 
@@ -197,7 +148,7 @@ def _to_transaction_response(
                 name=account.name,
                 status=cast(Literal["active", "archived"], account.status),
             ),
-            correctionDelta=_to_money_response(detail.movement.amount, detail.movement.currency),
+            correctionDelta=money_response(detail.movement.amount, detail.movement.currency),
         )
     if transaction.kind == "internal_transfer":
         movement_accounts = {
@@ -216,13 +167,13 @@ def _to_transaction_response(
                 name=source_account.name,
                 status=cast(Literal["active", "archived"], source_account.status),
             ),
-            sourceAmount=_to_money_response(abs(source_movement.amount), source_movement.currency),
+            sourceAmount=money_response(abs(source_movement.amount), source_movement.currency),
             destinationAccount=AccountReferenceResponse(
                 id=destination_account.id,
                 name=destination_account.name,
                 status=cast(Literal["active", "archived"], destination_account.status),
             ),
-            destinationAmount=_to_money_response(
+            destinationAmount=money_response(
                 abs(destination_movement.amount), destination_movement.currency
             ),
         )
@@ -242,7 +193,7 @@ def _to_transaction_response(
         if detail.category is not None
         else None
     )
-    economic_amount = _to_money_response(allocation.amount, allocation.currency)
+    economic_amount = money_response(allocation.amount, allocation.currency)
     category_allocations = [
         CategoryAllocationResponse(
             amount=economic_amount,
@@ -320,163 +271,6 @@ def _to_replace_balance_adjustment_result_response(
     )
 
 
-async def _run_finance_workflow[Result](workflow: Awaitable[Result]) -> Result:
-    """Translate known Finance failures at the Finance HTTP boundary."""
-
-    try:
-        return await workflow
-    except (InterfaceError, OperationalError) as exc:
-        if not is_database_unavailable(exc):
-            raise
-        raise ApplicationProblem(
-            status=HTTPStatus.SERVICE_UNAVAILABLE,
-            title="Service Unavailable",
-            detail="PostgreSQL is not available.",
-            code="database_unavailable",
-        ) from None
-    except (
-        FinanceAccountArchivedError,
-        FinanceAccountBalanceChangedError,
-        FinanceAccountNotFoundError,
-        FinanceAccountSemanticsLockedError,
-        FinanceAccountSemanticsChangedError,
-        FinanceCategoryArchivedError,
-        FinanceCategoryNameConflictError,
-        FinanceCategoryNotFoundError,
-        FinanceLedgerNameConflictError,
-        FinanceLedgerNotFoundError,
-        FinanceParticipantNotFoundError,
-        FinanceTransactionNotFoundError,
-        FinanceTransactionKindImmutableError,
-        InvalidFinanceAccountMoneyError,
-        InvalidFinanceAccountNameError,
-        InvalidFinanceAccountTrackingStartDateError,
-        InvalidFinanceCategoryNameError,
-        InvalidFinanceLedgerNameError,
-        InvalidFinanceParticipantNameError,
-        InvalidFinanceTransactionError,
-    ) as exc:
-        raise _finance_problem_for(exc) from None
-
-
-def _finance_problem_for(error: _FinanceApplicationError) -> ApplicationProblem:
-    """Build the stable Problem Details result for one known Finance failure."""
-
-    if isinstance(
-        error,
-        (
-            InvalidFinanceAccountMoneyError,
-            InvalidFinanceAccountNameError,
-            InvalidFinanceAccountTrackingStartDateError,
-            InvalidFinanceCategoryNameError,
-            InvalidFinanceLedgerNameError,
-            InvalidFinanceParticipantNameError,
-            InvalidFinanceTransactionError,
-        ),
-    ):
-        return ApplicationProblem(
-            status=HTTPStatus.UNPROCESSABLE_ENTITY,
-            title="Unprocessable Entity",
-            detail=str(error),
-            code="validation_error",
-        )
-    if isinstance(error, FinanceLedgerNotFoundError):
-        return ApplicationProblem(
-            status=HTTPStatus.NOT_FOUND,
-            title="Not Found",
-            detail="The requested Finance Ledger does not exist.",
-            code="finance_ledger_not_found",
-        )
-    if isinstance(error, FinanceAccountNotFoundError):
-        return ApplicationProblem(
-            status=HTTPStatus.NOT_FOUND,
-            title="Not Found",
-            detail="The requested Finance Account does not exist.",
-            code="finance_account_not_found",
-        )
-    if isinstance(error, FinanceAccountSemanticsLockedError):
-        return ApplicationProblem(
-            status=HTTPStatus.CONFLICT,
-            title="Conflict",
-            detail=(
-                "Account Nature or Currency cannot change because Opening Balance is "
-                "non-zero or Transaction history exists."
-            ),
-            code="finance_account_semantics_locked",
-        )
-    if isinstance(error, FinanceAccountBalanceChangedError):
-        return ApplicationProblem(
-            status=HTTPStatus.CONFLICT,
-            title="Conflict",
-            detail="The Finance Account balance changed; refresh the adjustment context.",
-            code="account_balance_changed",
-        )
-    if isinstance(error, FinanceAccountSemanticsChangedError):
-        return ApplicationProblem(
-            status=HTTPStatus.CONFLICT,
-            title="Conflict",
-            detail="The Finance Account Nature changed; refresh the adjustment context.",
-            code="finance_account_semantics_changed",
-        )
-    if isinstance(error, FinanceParticipantNotFoundError):
-        return ApplicationProblem(
-            status=HTTPStatus.NOT_FOUND,
-            title="Not Found",
-            detail="The requested Finance Participant does not exist.",
-            code="finance_participant_not_found",
-        )
-    if isinstance(error, FinanceCategoryNotFoundError):
-        return ApplicationProblem(
-            status=HTTPStatus.NOT_FOUND,
-            title="Not Found",
-            detail="The requested Finance Category does not exist.",
-            code="finance_category_not_found",
-        )
-    if isinstance(error, FinanceTransactionNotFoundError):
-        return ApplicationProblem(
-            status=HTTPStatus.NOT_FOUND,
-            title="Not Found",
-            detail="The requested Finance Transaction does not exist.",
-            code="finance_transaction_not_found",
-        )
-    if isinstance(error, FinanceTransactionKindImmutableError):
-        return ApplicationProblem(
-            status=HTTPStatus.CONFLICT,
-            title="Conflict",
-            detail="The Finance Transaction kind cannot be changed by this operation.",
-            code="finance_transaction_kind_immutable",
-        )
-    if isinstance(error, FinanceLedgerNameConflictError):
-        return ApplicationProblem(
-            status=HTTPStatus.CONFLICT,
-            title="Conflict",
-            detail="A Finance Ledger with this name already exists.",
-            code="finance_ledger_name_conflict",
-        )
-    if isinstance(error, FinanceCategoryNameConflictError):
-        return ApplicationProblem(
-            status=HTTPStatus.CONFLICT,
-            title="Conflict",
-            detail="A Finance Category with this name already exists.",
-            code="finance_category_name_conflict",
-        )
-    if isinstance(error, FinanceAccountArchivedError):
-        return ApplicationProblem(
-            status=HTTPStatus.CONFLICT,
-            title="Conflict",
-            detail="An archived Finance Account cannot receive a new Transaction.",
-            code="finance_account_archived",
-        )
-    if isinstance(error, FinanceCategoryArchivedError):
-        return ApplicationProblem(
-            status=HTTPStatus.CONFLICT,
-            title="Conflict",
-            detail="An archived Finance Category cannot classify a new Transaction.",
-            code="finance_category_archived",
-        )
-    raise AssertionError(f"Unhandled Finance application error: {type(error).__name__}")
-
-
 @router.get(
     "/currencies",
     operation_id="listFinanceCurrencies",
@@ -523,7 +317,7 @@ async def get_ledgers(
 ) -> list[LedgerResponse]:
     """Return only Ledgers personally owned by the Current User."""
 
-    ledgers = await _run_finance_workflow(list_finance_ledgers(session, owner_id=actor.id))
+    ledgers = await run_finance_workflow(list_finance_ledgers(session, owner_id=actor.id))
     return [_to_ledger_response(ledger) for ledger in ledgers]
 
 
@@ -549,7 +343,7 @@ async def get_accounts(
 ) -> list[AccountResponse]:
     """List every Account in one owned Ledger."""
 
-    balances = await _run_finance_workflow(
+    balances = await run_finance_workflow(
         list_finance_accounts(
             session,
             owner_id=actor.id,
@@ -584,7 +378,7 @@ async def get_overview(
 ) -> FinanceOverviewResponse:
     """Read one owned Ledger's present position and selected-month activity."""
 
-    overview = await _run_finance_workflow(
+    overview = await run_finance_workflow(
         get_finance_overview(
             session,
             owner_id=actor.id,
@@ -599,18 +393,18 @@ async def get_overview(
         financialPositionByCurrency=[
             FinancialPositionByCurrencyResponse(
                 currency=position.currency,
-                assetTotal=_to_money_response(position.asset_total, position.currency),
-                liabilityTotal=_to_money_response(position.liability_total, position.currency),
-                netPosition=_to_money_response(position.net_position, position.currency),
+                assetTotal=money_response(position.asset_total, position.currency),
+                liabilityTotal=money_response(position.liability_total, position.currency),
+                netPosition=money_response(position.net_position, position.currency),
             )
             for position in overview.financial_positions
         ],
         monthSummaryByCurrency=[
             IncomeExpenseByCurrencyResponse(
                 currency=summary.currency,
-                income=_to_money_response(summary.income, summary.currency),
-                expense=_to_money_response(summary.expense, summary.currency),
-                net=_to_money_response(summary.net, summary.currency),
+                income=money_response(summary.income, summary.currency),
+                expense=money_response(summary.expense, summary.currency),
+                net=money_response(summary.net, summary.currency),
             )
             for summary in overview.month_summaries
         ],
@@ -627,9 +421,9 @@ async def get_overview(
                 activityByCurrency=[
                     DayActivityByCurrencyResponse(
                         currency=activity.currency,
-                        income=_to_money_response(activity.income, activity.currency),
-                        expense=_to_money_response(activity.expense, activity.currency),
-                        net=_to_money_response(activity.net, activity.currency),
+                        income=money_response(activity.income, activity.currency),
+                        expense=money_response(activity.expense, activity.currency),
+                        net=money_response(activity.net, activity.currency),
                         transactionCount=activity.transaction_count,
                     )
                     for activity in day.activity_by_currency
@@ -669,7 +463,7 @@ async def patch_account(
     """Apply one closed ordinary-edit or semantic-correction Account workflow."""
 
     if isinstance(request, CorrectAccountSemanticsRequest):
-        balance = await _run_finance_workflow(
+        balance = await run_finance_workflow(
             correct_finance_account_semantics(
                 session,
                 owner_id=actor.id,
@@ -684,7 +478,7 @@ async def patch_account(
         opening_balance = (
             request.opening_balance.to_money() if "opening_balance" in fields else None
         )
-        balance = await _run_finance_workflow(
+        balance = await run_finance_workflow(
             update_finance_account(
                 session,
                 owner_id=actor.id,
@@ -711,7 +505,7 @@ async def _change_account_status(
     """Run one Account lifecycle command with shared error translation."""
 
     workflow = archive_finance_account if status == "archived" else unarchive_finance_account
-    balance = await _run_finance_workflow(
+    balance = await run_finance_workflow(
         workflow(
             session,
             owner_id=actor.id,
@@ -820,7 +614,7 @@ async def get_categories(
 ) -> list[CategoryResponse]:
     """List every Category in one owned Ledger."""
 
-    categories = await _run_finance_workflow(
+    categories = await run_finance_workflow(
         list_finance_categories_for_ledger(
             session,
             owner_id=actor.id,
@@ -856,7 +650,7 @@ async def patch_category(
     """Apply an optional name update to one owned Category."""
 
     name = request.name if "name" in request.model_fields_set else None
-    category = await _run_finance_workflow(
+    category = await run_finance_workflow(
         update_finance_category(
             session,
             owner_id=actor.id,
@@ -879,7 +673,7 @@ async def _change_category_status(
     """Run one Category lifecycle command with shared error translation."""
 
     workflow = archive_finance_category if status == "archived" else unarchive_finance_category
-    category = await _run_finance_workflow(
+    category = await run_finance_workflow(
         workflow(
             session,
             owner_id=actor.id,
@@ -980,7 +774,7 @@ async def patch_ledger(
     """Apply an optional name update to one owned Ledger."""
 
     name = request.name if "name" in request.model_fields_set else None
-    ledger = await _run_finance_workflow(
+    ledger = await run_finance_workflow(
         update_finance_ledger(
             session,
             owner_id=actor.id,
@@ -1019,7 +813,7 @@ async def get_adjustment_context(
 ) -> BalanceAdjustmentContextResponse:
     """Return authoritative date-bounded Balance Adjustment command inputs."""
 
-    balance = await _run_finance_workflow(
+    balance = await run_finance_workflow(
         get_balance_adjustment_context(
             session,
             owner_id=actor.id,
@@ -1037,7 +831,7 @@ async def get_adjustment_context(
             status=cast(Literal["active", "archived"], account.status),
         ),
         transactionDate=transaction_date,
-        derivedComparisonBalance=_to_money_response(balance.current_balance, account.currency),
+        derivedComparisonBalance=money_response(balance.current_balance, account.currency),
         accountNature=cast(Literal["asset", "liability"], account.nature),
     )
 
@@ -1066,7 +860,7 @@ async def put_balance_adjustment(
 ) -> ReplaceBalanceAdjustmentResultResponse:
     """Replace an Adjustment from a fresh target, or remove it at zero delta."""
 
-    return await _run_finance_workflow(
+    return await run_finance_workflow(
         replace_balance_adjustment(
             session,
             owner_id=actor.id,
@@ -1105,7 +899,7 @@ async def list_transactions(
 ) -> TransactionHistoryPageResponse:
     """Browse one owned Ledger's deterministic Transaction history."""
 
-    page = await _run_finance_workflow(
+    page = await run_finance_workflow(
         list_finance_transactions(
             session,
             owner_id=actor.id,
@@ -1148,7 +942,7 @@ async def get_transaction(
 ) -> FinanceTransactionResponse:
     """Read one supported Finance Transaction in an owned Ledger."""
 
-    detail = await _run_finance_workflow(
+    detail = await run_finance_workflow(
         get_finance_transaction(
             session,
             owner_id=actor.id,
@@ -1184,7 +978,7 @@ async def put_transaction(
     """Completely replace one same-kind ordinary Finance Transaction."""
 
     if request.kind == "internalTransfer":
-        return await _run_finance_workflow(
+        return await run_finance_workflow(
             replace_internal_transfer_transaction(
                 session,
                 owner_id=actor.id,
@@ -1199,7 +993,7 @@ async def put_transaction(
             )
         )
     allocation = request.category_allocations[0]
-    return await _run_finance_workflow(
+    return await run_finance_workflow(
         replace_finance_transaction(
             session,
             owner_id=actor.id,
@@ -1246,7 +1040,7 @@ async def delete_transaction(
 ) -> None:
     """Delete one complete Finance Transaction aggregate of any kind."""
 
-    await _run_finance_workflow(
+    await run_finance_workflow(
         delete_finance_transaction(
             session,
             owner_id=actor.id,
@@ -1295,7 +1089,7 @@ async def post_participant(
 ) -> ParticipantResponse:
     """Create a private Ledger Participant."""
 
-    result = await _run_finance_workflow(
+    result = await run_finance_workflow(
         create_finance_participant(
             session, owner_id=actor.id, ledger_id=ledger_id, name=request.name
         )
@@ -1328,7 +1122,7 @@ async def get_participants(
 ) -> list[ParticipantResponse]:
     """List active and archived Ledger Participants."""
 
-    result = await _run_finance_workflow(
+    result = await run_finance_workflow(
         list_finance_participants_for_ledger(session, owner_id=actor.id, ledger_id=ledger_id)
     )
     return [_to_participant_response(item) for item in result]
@@ -1360,7 +1154,7 @@ async def get_participant(
 ) -> ParticipantResponse:
     """Inspect a private Ledger Participant."""
 
-    result = await _run_finance_workflow(
+    result = await run_finance_workflow(
         inspect_finance_participant(
             session, owner_id=actor.id, ledger_id=ledger_id, participant_id=participant_id
         )
@@ -1395,7 +1189,7 @@ async def patch_participant(
 ) -> ParticipantResponse:
     """Rename a private Ledger Participant."""
 
-    result = await _run_finance_workflow(
+    result = await run_finance_workflow(
         rename_finance_participant(
             session,
             owner_id=actor.id,
@@ -1433,9 +1227,14 @@ async def post_participant_archive(
 ) -> ParticipantResponse:
     """Archive a private Ledger Participant."""
 
-    result = await _run_finance_workflow(
+    result = await run_finance_workflow(
         archive_finance_participant(
             session, owner_id=actor.id, ledger_id=ledger_id, participant_id=participant_id
         )
     )
     return _to_participant_response(result)
+
+
+# Retain private import paths while callers transition.
+_finance_problem_for = finance_problem_for
+_run_finance_workflow = run_finance_workflow

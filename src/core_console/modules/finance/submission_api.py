@@ -2,7 +2,7 @@
 
 import json
 from math import isfinite
-from typing import Annotated, cast
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Request
@@ -12,7 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from core_console.database.dependencies import get_session
-from core_console.modules.finance.api import _run_finance_workflow
+from core_console.modules.finance.openapi_support import (
+    header_parameter,
+    inline_schema_refs,
+)
 from core_console.modules.finance.submission_commands import (
     AccountCommandV1,
     AdjustmentCommandV1,
@@ -79,6 +82,7 @@ from core_console.modules.finance.submissions import (
     submission_problem,
     submit_create,
 )
+from core_console.modules.finance.workflow import run_finance_workflow
 from core_console.modules.users.dependencies import require_active_user
 from core_console.modules.users.identity import CurrentUser
 from core_console.problems import ProblemDetails, problem_response
@@ -95,13 +99,6 @@ def _parse_finite_json_float(value: str) -> float:
     if not isfinite(parsed):
         raise ValueError("JSON number is outside the supported finite range")
     return parsed
-
-
-def _header_parameter(name: str, *, format: str | None = None) -> dict[str, object]:
-    schema = {"type": "string"}
-    if format is not None:
-        schema["format"] = format
-    return {"name": name, "in": "header", "required": True, "schema": schema}
 
 
 def _account_request_schema() -> dict[str, object]:
@@ -144,9 +141,9 @@ def _account_request_schema() -> dict[str, object]:
     openapi_extra={
         "security": [],
         "parameters": [
-            _header_parameter("Idempotency-Key", format="uuid"),
-            _header_parameter("Finance-Command-Version"),
-            _header_parameter("Finance-Submission-Owner", format="uuid"),
+            header_parameter("Idempotency-Key", format="uuid"),
+            header_parameter("Finance-Command-Version"),
+            header_parameter("Finance-Submission-Owner", format="uuid"),
         ],
         "requestBody": {
             "required": True,
@@ -159,7 +156,7 @@ async def post_ledger(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> JSONResponse:
-    return await _post_create(request, actor, session, "createFinanceLedger", None)
+    return await post_create(request, actor, session, "createFinanceLedger", None)
 
 
 @router.post(
@@ -193,9 +190,9 @@ async def post_ledger(
     openapi_extra={
         "security": [],
         "parameters": [
-            _header_parameter("Idempotency-Key", format="uuid"),
-            _header_parameter("Finance-Command-Version"),
-            _header_parameter("Finance-Submission-Owner", format="uuid"),
+            header_parameter("Idempotency-Key", format="uuid"),
+            header_parameter("Finance-Command-Version"),
+            header_parameter("Finance-Submission-Owner", format="uuid"),
         ],
         "requestBody": {
             "required": True,
@@ -209,7 +206,7 @@ async def post_account(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> JSONResponse:
-    return await _post_create(request, actor, session, "createFinanceAccount", ledger_id)
+    return await post_create(request, actor, session, "createFinanceAccount", ledger_id)
 
 
 @router.post(
@@ -243,9 +240,9 @@ async def post_account(
     openapi_extra={
         "security": [],
         "parameters": [
-            _header_parameter("Idempotency-Key", format="uuid"),
-            _header_parameter("Finance-Command-Version"),
-            _header_parameter("Finance-Submission-Owner", format="uuid"),
+            header_parameter("Idempotency-Key", format="uuid"),
+            header_parameter("Finance-Command-Version"),
+            header_parameter("Finance-Submission-Owner", format="uuid"),
         ],
         "requestBody": {
             "required": True,
@@ -259,24 +256,11 @@ async def post_category(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> JSONResponse:
-    return await _post_create(request, actor, session, "createFinanceCategory", ledger_id)
+    return await post_create(request, actor, session, "createFinanceCategory", ledger_id)
 
 
 def _transaction_request_schema() -> dict[str, object]:
-    schema = TypeAdapter(TransactionCommandV1).json_schema()
-    definitions = schema.pop("$defs")
-
-    def inline(value: object) -> object:
-        if isinstance(value, dict):
-            if "$ref" in value:
-                return inline(definitions[value["$ref"].rsplit("/", 1)[1]])
-            # Inlined oneOf branches do not have component-reference mappings.
-            return {key: inline(item) for key, item in value.items() if key != "mapping"}
-        if isinstance(value, list):
-            return [inline(item) for item in value]
-        return value
-
-    return cast(dict[str, object], inline(schema))
+    return inline_schema_refs(TypeAdapter(TransactionCommandV1).json_schema(), drop_mapping=True)
 
 
 @router.post(
@@ -310,9 +294,9 @@ def _transaction_request_schema() -> dict[str, object]:
     openapi_extra={
         "security": [],
         "parameters": [
-            _header_parameter("Idempotency-Key", format="uuid"),
-            _header_parameter("Finance-Command-Version"),
-            _header_parameter("Finance-Submission-Owner", format="uuid"),
+            header_parameter("Idempotency-Key", format="uuid"),
+            header_parameter("Finance-Command-Version"),
+            header_parameter("Finance-Submission-Owner", format="uuid"),
         ],
         "requestBody": {
             "required": True,
@@ -326,7 +310,7 @@ async def post_transaction(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> JSONResponse:
-    return await _post_create(request, actor, session, "createFinanceTransaction", ledger_id)
+    return await post_create(request, actor, session, "createFinanceTransaction", ledger_id)
 
 
 def _adjustment_request_schema() -> dict[str, object]:
@@ -368,9 +352,9 @@ def _adjustment_request_schema() -> dict[str, object]:
     openapi_extra={
         "security": [],
         "parameters": [
-            _header_parameter("Idempotency-Key", format="uuid"),
-            _header_parameter("Finance-Command-Version"),
-            _header_parameter("Finance-Submission-Owner", format="uuid"),
+            header_parameter("Idempotency-Key", format="uuid"),
+            header_parameter("Finance-Command-Version"),
+            header_parameter("Finance-Submission-Owner", format="uuid"),
         ],
         "requestBody": {
             "required": True,
@@ -384,10 +368,10 @@ async def post_adjustment(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> JSONResponse:
-    return await _post_create(request, actor, session, "createBalanceAdjustment", ledger_id)
+    return await post_create(request, actor, session, "createBalanceAdjustment", ledger_id)
 
 
-async def _post_create(
+async def post_create(
     request: Request,
     actor: CurrentUser,
     session: AsyncSession,
@@ -409,7 +393,7 @@ async def _post_create(
                 422, "validation_error", "The request must contain valid JSON."
             ) from None
 
-    evidence = await _run_finance_workflow(
+    evidence = await run_finance_workflow(
         submit_create(
             session,
             owner_id=actor.id,
@@ -532,7 +516,7 @@ async def _post_create(
     },
     openapi_extra={
         "security": [],
-        "parameters": [_header_parameter("Finance-Submission-Owner", format="uuid")],
+        "parameters": [header_parameter("Finance-Submission-Owner", format="uuid")],
     },
 )
 async def get_submission(
@@ -542,7 +526,7 @@ async def get_submission(
     submission_id: Annotated[UUID, Path(alias="submissionId")],
 ) -> FinanceSubmissionResponse:
     assert_submission_owner(request.headers, actor.id)
-    return await _run_finance_workflow(
+    return await run_finance_workflow(
         lookup_submission(session, owner_id=actor.id, key=submission_id)
     )
 
@@ -569,3 +553,8 @@ class SubmissionLookupNoStoreMiddleware:
             await send(message)
 
         await self.app(scope, receive, no_store)
+
+
+# Retain private import paths while callers transition.
+_header_parameter = header_parameter
+_post_create = post_create

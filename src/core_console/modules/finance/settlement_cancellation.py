@@ -20,22 +20,20 @@ from core_console.modules.finance.advance_correction_schemas import (
     CorrectionParticipantPosition,
 )
 from core_console.modules.finance.advance_schemas import ObligationResponse
-from core_console.modules.finance.advances import (
-    _money,
-    _problem,
-    list_participant_obligations,
-    require_advance_ledger,
-)
+from core_console.modules.finance.advances import list_participant_obligations
 from core_console.modules.finance.credit_application_models import (
     FinanceCreditApplicationAllocation,
 )
 from core_console.modules.finance.credit_return_models import FinanceCreditReturnFragment
-from core_console.modules.finance.credits import _credit_origins, credit_applications_by_origin
+from core_console.modules.finance.credits import credit_applications_by_origin, credit_origins
+from core_console.modules.finance.errors import problem
 from core_console.modules.finance.models import FinanceParticipant, FinanceTransaction
 from core_console.modules.finance.money import subtract_money_amounts_exact as subtract
+from core_console.modules.finance.projections import money_response
 from core_console.modules.finance.queries import (
     get_finance_account_balance,
     get_finance_account_for_update,
+    require_advance_ledger,
 )
 from core_console.modules.finance.settlement_correction_models import FinanceSettlementCorrection
 from core_console.modules.finance.settlement_correction_schemas import (
@@ -156,7 +154,7 @@ async def _read_graph(
 ) -> CancellationGraph:
     source = await _source(session, ledger_id, settlement_id, require_correctable=False)
     if source.cancelled:
-        raise _problem(
+        raise problem(
             409, "finance_settlement_correction_ineligible", "This Settlement is already cancelled."
         )
     fragment = FinanceCreditApplicationAllocation
@@ -327,12 +325,12 @@ def _desired_obligation(
     return obligation.model_copy(
         update={
             **{
-                field: _money(
+                field: money_response(
                     subtract(Decimal(getattr(obligation, field).amount), amount), currency
                 )
                 for field, amount in release.items()
             },
-            "remaining": _money(
+            "remaining": money_response(
                 _add(Decimal(obligation.remaining.amount), _total(list(release.values()))), currency
             ),
         }
@@ -353,10 +351,10 @@ def _original_receipt_facts(facts: ReceiptCorrectionFacts) -> ReceiptCorrectionF
     return facts.model_copy(
         update={
             "allocations": allocations,
-            "forgiveness_amount": _money(forgiven, currency)
+            "forgiveness_amount": money_response(forgiven, currency)
             if facts.forgiveness_amount is not None
             else None,
-            "retained_credit": _money(retained, currency),
+            "retained_credit": money_response(retained, currency),
         }
     )
 
@@ -366,11 +364,11 @@ async def _build_plan(
 ) -> SettlementCorrectionPreview:
     source = graph.source
     currency = source.currency
-    zero = _money(ZERO, currency)
+    zero = money_response(ZERO, currency)
     blockers: list[str] = []
     before = await _facts(session, source)
     if source.action_kind == "creditApplication":
-        before.amount = _money(
+        before.amount = money_response(
             _total([a.applied for a, _ in graph.applications if a.settlement_id == source.id]),
             currency,
         )
@@ -396,7 +394,9 @@ async def _build_plan(
         )
         if originally_applied != source.amount:
             blockers.append("The original Credit Application fragments do not match its amount.")
-        original = before.model_copy(update={"amount": _money(originally_applied, currency)})
+        original = before.model_copy(
+            update={"amount": money_response(originally_applied, currency)}
+        )
     elif source.action_kind == "creditReturn":
         if (
             _total([r.amount for r, _ in graph.returns if r.settlement_id == source.id])
@@ -457,10 +457,10 @@ async def _build_plan(
                 obligationId=a.obligation_id,
                 position=a.position,
                 applicationTransactionId=a.transaction_id,
-                originalApplied=_money(a.amount, currency),
-                appliedBefore=_money(effective, currency),
-                appliedAfter=_money(after_amount, currency),
-                released=_money(released, currency),
+                originalApplied=money_response(a.amount, currency),
+                appliedBefore=money_response(effective, currency),
+                appliedAfter=money_response(after_amount, currency),
+                released=money_response(released, currency),
                 restatementTransactionId=None,
             )
         )
@@ -490,17 +490,17 @@ async def _build_plan(
                 transactionId=row.transaction_id,
                 transactionDate=settlement.transaction_date,
                 payingAccountId=settlement.paying_account_id,
-                returnAmount=_money(settlement.amount, currency),
-                originAmount=_money(row.amount, currency),
-                returnedBefore=_money(effective, currency),
-                returnedAfter=_money(after_return, currency),
+                returnAmount=money_response(settlement.amount, currency),
+                originAmount=money_response(row.amount, currency),
+                returnedBefore=money_response(effective, currency),
+                returnedAfter=money_response(after_return, currency),
             )
         )
 
     credit_views = {
         origin.settlement_id: origin
         for participant_id in sorted(graph.participant_ids)
-        for origin in await _credit_origins(session, source.ledger_id, participant_id)
+        for origin in await credit_origins(session, source.ledger_id, participant_id)
         if origin.amount.currency == currency
     }
     origins = []
@@ -547,8 +547,8 @@ async def _build_plan(
             CancellationOrigin(
                 origin=origin,
                 originalAmount=original_credit,
-                retainedAfter=_money(retained, currency),
-                availableAfter=_money(available, currency),
+                retainedAfter=money_response(retained, currency),
+                availableAfter=money_response(available, currency),
             )
         )
 
@@ -617,8 +617,8 @@ async def _build_plan(
             CorrectionAccountEffect(
                 accountId=id,
                 nature=cast(Literal["asset", "liability"], account.nature),
-                balanceBefore=_money(current, currency),
-                balanceAfter=_money(_add(current, deltas[id]), currency),
+                balanceBefore=money_response(current, currency),
+                balanceAfter=money_response(_add(current, deltas[id]), currency),
             )
         )
 
@@ -633,10 +633,10 @@ async def _build_plan(
         positions.append(
             CorrectionParticipantPosition(
                 participantId=participant_id,
-                outstandingReceivablesBefore=_money(
+                outstandingReceivablesBefore=money_response(
                     _total([Decimal(o.remaining.amount) for o in participant_obligations]), currency
                 ),
-                outstandingReceivablesAfter=_money(
+                outstandingReceivablesAfter=money_response(
                     _total(
                         [
                             Decimal(obligations_after.get(o.id, o).remaining.amount)
@@ -645,10 +645,10 @@ async def _build_plan(
                     ),
                     currency,
                 ),
-                availableCreditBefore=_money(
+                availableCreditBefore=money_response(
                     _total([Decimal(o.available.amount) for o in participant_origins]), currency
                 ),
-                availableCreditAfter=_money(
+                availableCreditAfter=money_response(
                     _total(
                         [
                             available_by_origin.get(o.settlement_id, Decimal(o.available.amount))
@@ -748,7 +748,7 @@ async def execute_settlement_cancellation(
         raise _stale_receipt()
     assert plan.cancellation is not None
     if plan.cancellation.blocked_reasons:
-        raise _problem(
+        raise problem(
             409, "finance_settlement_correction_ineligible", plan.cancellation.blocked_reasons[0]
         )
     source = graph.source
@@ -809,7 +809,7 @@ async def _verify_effects(
     credits = {
         o.settlement_id: o
         for participant_id in sorted(graph.participant_ids)
-        for o in await _credit_origins(session, ledger_id, participant_id)
+        for o in await credit_origins(session, ledger_id, participant_id)
     }
     assert plan.cancellation is not None
     for item in plan.cancellation.origins:

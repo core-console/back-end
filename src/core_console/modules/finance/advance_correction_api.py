@@ -1,6 +1,6 @@
 """Authoritative preview, durable confirmation and immutable correction history."""
 
-from typing import Annotated, Any, cast
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Request
@@ -25,13 +25,15 @@ from core_console.modules.finance.advance_corrections import (
     list_advance_corrections,
     preview_advance_correction,
 )
-from core_console.modules.finance.advances import _problem, require_advance_ledger
-from core_console.modules.finance.api import _run_finance_workflow
-from core_console.modules.finance.submission_api import _header_parameter, _post_create
+from core_console.modules.finance.errors import problem
+from core_console.modules.finance.openapi_support import header_parameter, inline_schema_refs
+from core_console.modules.finance.queries import require_advance_ledger
+from core_console.modules.finance.submission_api import post_create
 from core_console.modules.finance.submission_schemas import (
     AdvanceCorrectionCreatedReceipt,
     AdvanceCorrectionFailureResponse,
 )
+from core_console.modules.finance.workflow import run_finance_workflow
 from core_console.modules.users.dependencies import require_active_user
 from core_console.modules.users.identity import CurrentUser
 from core_console.problems import ProblemDetails
@@ -44,18 +46,7 @@ _ERRORS: dict[int | str, dict[str, Any]] = {
 
 def _request_schema(model: type[AdvanceCorrectionDraftV1]) -> dict[str, object]:
     schema = model.model_json_schema()
-    definitions = schema.pop("$defs")
     schema["required"].remove("debtorAttribution")
-
-    def inline(value: Any) -> Any:
-        if isinstance(value, dict):
-            if "$ref" in value:
-                return inline(definitions[value["$ref"].rsplit("/", 1)[1]])
-            return {key: inline(item) for key, item in value.items()}
-        if isinstance(value, list):
-            return [inline(item) for item in value]
-        return value
-
     date_model = (
         AdvanceDateCorrectionCommandV3
         if issubclass(model, AdvanceAttributionCorrectionCommandV2)
@@ -68,7 +59,7 @@ def _request_schema(model: type[AdvanceCorrectionDraftV1]) -> dict[str, object]:
     )
     return {
         "anyOf": [
-            cast(dict[str, object], inline(schema)),
+            inline_schema_refs(schema),
             date_model.model_json_schema(),
             cancel_model.model_json_schema(),
         ]
@@ -97,7 +88,7 @@ async def post_preview(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> AdvanceCorrectionPreview:
-    await _run_finance_workflow(require_advance_ledger(session, actor.id, ledger_id))
+    await run_finance_workflow(require_advance_ledger(session, actor.id, ledger_id))
     try:
         draft: AdvanceCorrectionDraftV1 | AdvanceDateCorrectionDraft | AdvanceCancellationDraft
         draft = TypeAdapter(
@@ -107,10 +98,10 @@ async def post_preview(
             | AdvanceCancellationDraft
         ).validate_json(await request.body())
     except ValidationError:
-        raise _problem(
+        raise problem(
             422, "validation_error", "The request did not satisfy the API contract."
         ) from None
-    return await _run_finance_workflow(
+    return await run_finance_workflow(
         preview_advance_correction(session, owner_id=actor.id, ledger_id=ledger_id, draft=draft)
     )
 
@@ -128,9 +119,9 @@ async def post_preview(
     openapi_extra={
         "security": [],
         "parameters": [
-            _header_parameter("Idempotency-Key", format="uuid"),
-            _header_parameter("Finance-Command-Version"),
-            _header_parameter("Finance-Submission-Owner", format="uuid"),
+            header_parameter("Idempotency-Key", format="uuid"),
+            header_parameter("Finance-Command-Version"),
+            header_parameter("Finance-Submission-Owner", format="uuid"),
         ],
         "requestBody": {
             "required": True,
@@ -148,7 +139,7 @@ async def post_correction(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> JSONResponse:
-    return await _post_create(request, actor, session, "createFinanceAdvanceCorrection", ledger_id)
+    return await post_create(request, actor, session, "createFinanceAdvanceCorrection", ledger_id)
 
 
 @router.get(
@@ -165,7 +156,7 @@ async def get_correction(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> AdvanceCorrectionResponse:
-    return await _run_finance_workflow(
+    return await run_finance_workflow(
         inspect_advance_correction(
             session, owner_id=actor.id, ledger_id=ledger_id, correction_id=correction_id
         )
@@ -186,7 +177,7 @@ async def get_history(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> list[AdvanceCorrectionResponse]:
-    return await _run_finance_workflow(
+    return await run_finance_workflow(
         list_advance_corrections(
             session, owner_id=actor.id, ledger_id=ledger_id, advance_id=advance_id
         )
