@@ -1,6 +1,9 @@
 """Atomic original-fact restatements and receipt-backed Credit consequences."""
 
 import json
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from hashlib import sha256
 from typing import Literal, cast
@@ -27,11 +30,13 @@ from core_console.modules.finance.advance_correction_schemas import (
     CorrectionAccountEffect,
     CorrectionCashRelease,
     CorrectionCreditApplication,
+    CorrectionCreditReturn,
     CorrectionFinancialEffect,
     CorrectionForgivenessRestatement,
     CorrectionMovement,
     CorrectionParticipantPosition,
     CorrectionReturnedCreditOrigin,
+    DebtorAttribution,
     PreservedSurplusIncome,
     ReceiptCreditApplication,
 )
@@ -41,7 +46,11 @@ from core_console.modules.finance.advance_models import (
     FinanceObligation,
 )
 from core_console.modules.finance.advance_protection import require_unmanaged_accounts
-from core_console.modules.finance.advance_schemas import ObligationResponse, SharedAdvanceResponse
+from core_console.modules.finance.advance_schemas import (
+    AdvanceResponse,
+    ObligationResponse,
+    SharedAdvanceResponse,
+)
 from core_console.modules.finance.advances import (
     inspect_advance,
     list_participant_obligations,
@@ -62,6 +71,7 @@ from core_console.modules.finance.models import (
 from core_console.modules.finance.money import subtract_money_amounts_exact as subtract
 from core_console.modules.finance.projections import money_response
 from core_console.modules.finance.queries import (
+    FinanceAccountBalance,
     get_finance_account_balance,
     get_finance_account_for_update,
     require_advance_ledger,
@@ -72,6 +82,7 @@ from core_console.modules.finance.settlement_models import (
     FinanceSettlementAllocation,
     FinanceSettlementIncome,
 )
+from core_console.modules.finance.settlement_schemas import CreditOriginResponse
 
 
 def _add(left: Decimal, right: Decimal) -> Decimal:
@@ -222,29 +233,81 @@ async def _effects(
     return effects
 
 
-async def preview_advance_correction(
+type _SettlementRow = tuple[
+    FinanceSettlementAllocation, FinanceSettlement, FinanceCreditOrigin | None
+]
+type _ApplicationRow = tuple[
+    FinanceCreditApplicationAllocation, FinanceSettlement, FinanceCreditOrigin
+]
+type _AllocationRow = tuple[
+    FinanceSettlementAllocation | FinanceCreditApplicationAllocation,
+    FinanceSettlement,
+    FinanceCreditOrigin | None,
+]
+
+
+@dataclass
+class _PreviewScope:
+    source: FinanceAdvance
+    obligations: list[FinanceObligation]
+    settlement_rows: list[_SettlementRow]
+    application_rows: list[_ApplicationRow]
+    allocation_rows: list[_AllocationRow]
+    account_ids: set[UUID]
+    participant_ids: set[UUID]
+
+
+@dataclass
+class _DraftFacts:
+    draft: AdvanceCorrectionDraftV1 | AdvanceDateCorrectionDraft | AdvanceCancellationDraft
+    attribution: DebtorAttribution | None
+    before: AdvanceResponse | SharedAdvanceResponse
+    before_obligations: list[ObligationResponse]
+    funding_account_id: UUID
+    transaction_date: date
+    amount: Decimal
+    owner_share: Decimal
+    currency: str
+    shares: dict[UUID, Decimal]
+    note: str | None
+    date_changed: bool
+
+
+@dataclass
+class _AccountParticipantState:
+    balances: dict[UUID, FinanceAccountBalance]
+    funding: FinanceAccount
+    participants: Sequence[FinanceParticipant]
+
+
+@dataclass
+class _CreditContext:
+    previous: dict[UUID, ObligationResponse]
+    returns_by_origin: dict[UUID, list[CorrectionCreditReturn]]
+    origins: dict[UUID, CreditOriginResponse]
+    revision: int
+
+
+@dataclass
+class _ObligationBalances:
+    paid: dict[UUID, Decimal]
+    forgiven: dict[UUID, Decimal]
+    applied: dict[UUID, Decimal]
+    excess: dict[UUID, Decimal]
+
+
+async def _preview_scope(
     session: AsyncSession,
     *,
-    owner_id: UUID,
     ledger_id: UUID,
     draft: AdvanceCorrectionDraftV1 | AdvanceDateCorrectionDraft | AdvanceCancellationDraft,
-    lock: bool = False,
-) -> AdvanceCorrectionPreview:
-    await require_advance_ledger(session, owner_id, ledger_id)
-    date_intent = draft if isinstance(draft, AdvanceDateCorrectionDraft) else None
-    cancel_intent = draft if isinstance(draft, AdvanceCancellationDraft) else None
+) -> _PreviewScope:
     source = await _source(session, ledger_id, draft.advance_id)
     obligations = await _obligations(session, source.id)
     obligation_ids = [o.id for o in obligations]
     settlement_rows = await _settlement_rows(session, obligation_ids)
     application_rows = await _application_rows(session, obligation_ids)
-    allocation_rows: list[
-        tuple[
-            FinanceSettlementAllocation | FinanceCreditApplicationAllocation,
-            FinanceSettlement,
-            FinanceCreditOrigin | None,
-        ]
-    ] = [*settlement_rows, *application_rows]
+    allocation_rows: list[_AllocationRow] = [*settlement_rows, *application_rows]
     account_ids = {
         source.funding_account_id,
         *(o.receivable_account_id for o in obligations),
@@ -256,56 +319,95 @@ async def preview_advance_correction(
     if isinstance(draft, AdvanceCorrectionDraftV1):
         account_ids.add(draft.funding_account_id)
         participant_ids.update(share.participant_id for share in draft.participant_shares)
-    if lock:
-        # Same order as settlements and manual Finance: Accounts, then Participants.
-        # The source lock serializes corrections after all shared financial locks.
-        for id in sorted(account_ids):
-            await get_finance_account_for_update(session, ledger_id=ledger_id, account_id=id)
-        for id in sorted(participant_ids):
-            await session.scalar(
-                select(FinanceParticipant)
-                .where(FinanceParticipant.id == id, FinanceParticipant.ledger_id == ledger_id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
+    return _PreviewScope(
+        source=source,
+        obligations=obligations,
+        settlement_rows=settlement_rows,
+        application_rows=application_rows,
+        allocation_rows=allocation_rows,
+        account_ids=account_ids,
+        participant_ids=participant_ids,
+    )
+
+
+async def _lock_preview_scope(
+    session: AsyncSession,
+    *,
+    ledger_id: UUID,
+    draft: AdvanceCorrectionDraftV1 | AdvanceDateCorrectionDraft | AdvanceCancellationDraft,
+    cancel_intent: AdvanceCancellationDraft | None,
+    scope: _PreviewScope,
+) -> _PreviewScope:
+    # Same order as settlements and manual Finance: Accounts, then Participants.
+    # The source lock serializes corrections after all shared financial locks.
+    for id in sorted(scope.account_ids):
+        await get_finance_account_for_update(session, ledger_id=ledger_id, account_id=id)
+    for id in sorted(scope.participant_ids):
         await session.scalar(
-            select(FinanceAdvance.id).where(FinanceAdvance.id == source.id).with_for_update()
+            select(FinanceParticipant)
+            .where(FinanceParticipant.id == id, FinanceParticipant.ledger_id == ledger_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
-        settlement_ids = {settlement.id for _, settlement, _ in allocation_rows}
-        if cancel_intent:
-            settlement_ids.update(
-                origin.settlement_id for _, _, origin in allocation_rows if origin is not None
-            )
-        for settlement_id in sorted(settlement_ids):
-            await session.scalar(
-                select(FinanceSettlement.id)
-                .where(FinanceSettlement.id == settlement_id)
-                .with_for_update()
-            )
-        source = await _source(session, ledger_id, draft.advance_id)
-        obligations = await _obligations(session, source.id)
-        obligation_ids = [o.id for o in obligations]
-        settlement_rows = await _settlement_rows(session, obligation_ids)
-        application_rows = await _application_rows(session, obligation_ids)
-        allocation_rows = [*settlement_rows, *application_rows]
-        if (
-            source.funding_account_id not in account_ids
-            or any(
-                o.receivable_account_id not in account_ids
-                or o.participant_id not in participant_ids
-                for o in obligations
-            )
-            or any(
-                origin is not None and origin.liability_account_id not in account_ids
-                for _, _, origin in allocation_rows
-            )
-            or not {s.id for _, s, _ in allocation_rows}.issubset(settlement_ids)
-        ):
-            raise problem(
-                409,
-                "finance_advance_correction_preview_stale",
-                "Advance changed. Refresh the complete preview.",
-            )
+    await session.scalar(
+        select(FinanceAdvance.id).where(FinanceAdvance.id == scope.source.id).with_for_update()
+    )
+    settlement_ids = {settlement.id for _, settlement, _ in scope.allocation_rows}
+    if cancel_intent:
+        settlement_ids.update(
+            origin.settlement_id for _, _, origin in scope.allocation_rows if origin is not None
+        )
+    for settlement_id in sorted(settlement_ids):
+        await session.scalar(
+            select(FinanceSettlement.id)
+            .where(FinanceSettlement.id == settlement_id)
+            .with_for_update()
+        )
+    source = await _source(session, ledger_id, draft.advance_id)
+    obligations = await _obligations(session, source.id)
+    obligation_ids = [o.id for o in obligations]
+    settlement_rows = await _settlement_rows(session, obligation_ids)
+    application_rows = await _application_rows(session, obligation_ids)
+    allocation_rows: list[_AllocationRow] = [*settlement_rows, *application_rows]
+    if (
+        source.funding_account_id not in scope.account_ids
+        or any(
+            o.receivable_account_id not in scope.account_ids
+            or o.participant_id not in scope.participant_ids
+            for o in obligations
+        )
+        or any(
+            origin is not None and origin.liability_account_id not in scope.account_ids
+            for _, _, origin in allocation_rows
+        )
+        or not {s.id for _, s, _ in allocation_rows}.issubset(settlement_ids)
+    ):
+        raise problem(
+            409,
+            "finance_advance_correction_preview_stale",
+            "Advance changed. Refresh the complete preview.",
+        )
+    return _PreviewScope(
+        source=source,
+        obligations=obligations,
+        settlement_rows=settlement_rows,
+        application_rows=application_rows,
+        allocation_rows=allocation_rows,
+        account_ids=scope.account_ids,
+        participant_ids=scope.participant_ids,
+    )
+
+
+async def _prepare_draft_facts(
+    session: AsyncSession,
+    *,
+    owner_id: UUID,
+    ledger_id: UUID,
+    draft: AdvanceCorrectionDraftV1 | AdvanceDateCorrectionDraft | AdvanceCancellationDraft,
+    source: FinanceAdvance,
+    obligations: list[FinanceObligation],
+    lock: bool,
+) -> _DraftFacts:
     if source.cancelled:
         raise problem(
             409,
@@ -388,7 +490,37 @@ async def preview_advance_correction(
         )
     if currency != before.amount.currency:
         raise problem(422, "validation_error", "A Correction cannot change the Advance currency.")
-    balances = {}
+    return _DraftFacts(
+        draft=draft,
+        attribution=attribution,
+        before=before,
+        before_obligations=before_obligations,
+        funding_account_id=funding_account_id,
+        transaction_date=transaction_date,
+        amount=amount,
+        owner_share=owner_share,
+        currency=currency,
+        shares=shares,
+        note=note,
+        date_changed=date_changed,
+    )
+
+
+async def _preview_account_participant_state(
+    session: AsyncSession,
+    *,
+    ledger_id: UUID,
+    account_ids: set[UUID],
+    participant_ids: set[UUID],
+    funding_account_id: UUID,
+    transaction_date: date,
+    currency: str,
+    attribution: DebtorAttribution | None,
+    cancel_intent: AdvanceCancellationDraft | None,
+    obligations: list[FinanceObligation],
+    shares: dict[UUID, Decimal],
+) -> _AccountParticipantState:
+    balances: dict[UUID, FinanceAccountBalance] = {}
     for id in sorted(account_ids):
         balance = await get_finance_account_balance(session, ledger_id=ledger_id, account_id=id)
         if balance is None:
@@ -415,7 +547,6 @@ async def preview_advance_correction(
     ).all()
     if len(participants) != len(participant_ids):
         raise problem(404, "finance_participant_not_found", "Correction Participant was not found.")
-    old_participants = {o.participant_id for o in obligations}
     if any(
         p.status != "active"
         and p.id in shares
@@ -425,40 +556,80 @@ async def preview_advance_correction(
         raise problem(
             409, "finance_participant_archived", "New attribution requires an active Participant."
         )
-    existing = {o.participant_id: o for o in obligations}
-    if attribution:
-        original = attribution.original_participant_id
-        corrected = attribution.corrected_participant_id
-        if any(p.id == corrected and p.status != "active" for p in participants):
-            raise problem(
-                409,
-                "finance_participant_archived",
-                "New attribution requires an active Participant.",
-            )
-        original_shares = {o.participant_id: o.principal for o in obligations}
-        changes = {
-            id: subtract(shares.get(id, Decimal(0)), original_shares.get(id, Decimal(0)))
-            for id in original_shares.keys() | shares.keys()
-        }
-        changes = {id: delta for id, delta in changes.items() if delta}
-        if (
-            not before.has_confirmed_allocations
-            or original == corrected
-            or changes.keys() != {original, corrected}
-            or changes[original] >= 0
-            or changes[corrected] != subtract(Decimal(0), changes[original])
-            or funding_account_id != source.funding_account_id
-            or amount != Decimal(before.amount.amount)
-            or owner_share != source.owner_share
-            or transaction_date != source.transaction_date
-            or note != source.note
-        ):
-            raise problem(
-                409,
-                "finance_advance_correction_ineligible",
-                "Move an attributed share between two Participants on an allocated Advance "
-                "without changing other original facts.",
-            )
+    return _AccountParticipantState(balances=balances, funding=funding, participants=participants)
+
+
+def _validate_attribution(
+    *,
+    attribution: DebtorAttribution | None,
+    before: AdvanceResponse | SharedAdvanceResponse,
+    source: FinanceAdvance,
+    obligations: list[FinanceObligation],
+    participants: Sequence[FinanceParticipant],
+    shares: dict[UUID, Decimal],
+    funding_account_id: UUID,
+    amount: Decimal,
+    owner_share: Decimal,
+    transaction_date: date,
+    note: str | None,
+) -> None:
+    if attribution is None:
+        return
+    original = attribution.original_participant_id
+    corrected = attribution.corrected_participant_id
+    if any(p.id == corrected and p.status != "active" for p in participants):
+        raise problem(
+            409,
+            "finance_participant_archived",
+            "New attribution requires an active Participant.",
+        )
+    original_shares = {o.participant_id: o.principal for o in obligations}
+    changes = {
+        id: subtract(shares.get(id, Decimal(0)), original_shares.get(id, Decimal(0)))
+        for id in original_shares.keys() | shares.keys()
+    }
+    changes = {id: delta for id, delta in changes.items() if delta}
+    if (
+        not before.has_confirmed_allocations
+        or original == corrected
+        or changes.keys() != {original, corrected}
+        or changes[original] >= 0
+        or changes[corrected] != subtract(Decimal(0), changes[original])
+        or funding_account_id != source.funding_account_id
+        or amount != Decimal(before.amount.amount)
+        or owner_share != source.owner_share
+        or transaction_date != source.transaction_date
+        or note != source.note
+    ):
+        raise problem(
+            409,
+            "finance_advance_correction_ineligible",
+            "Move an attributed share between two Participants on an allocated Advance "
+            "without changing other original facts.",
+        )
+
+
+async def _preview_credit_context(
+    session: AsyncSession,
+    *,
+    ledger_id: UUID,
+    source: FinanceAdvance,
+    obligations: list[FinanceObligation],
+    before_obligations: list[ObligationResponse],
+    before: AdvanceResponse | SharedAdvanceResponse,
+    allocation_rows: list[_AllocationRow],
+    application_rows: list[_ApplicationRow],
+    participant_ids: set[UUID],
+    cancel_intent: AdvanceCancellationDraft | None,
+    date_changed: bool,
+    attribution: DebtorAttribution | None,
+    funding_account_id: UUID,
+    amount: Decimal,
+    owner_share: Decimal,
+    shares: dict[UUID, Decimal],
+    note: str | None,
+    currency: str,
+) -> _CreditContext:
     previous = {o.id: o for o in before_obligations}
     returns_by_origin = await credit_returns_by_origin(
         session,
@@ -503,6 +674,24 @@ async def preview_advance_correction(
             )
         )
     ) or 0
+    return _CreditContext(
+        previous=previous,
+        returns_by_origin=returns_by_origin,
+        origins=origins,
+        revision=revision,
+    )
+
+
+def _forgiveness_restatements(
+    *,
+    obligations: list[FinanceObligation],
+    previous: dict[UUID, ObligationResponse],
+    shares: dict[UUID, Decimal],
+    settlement_rows: list[_SettlementRow],
+    date_changed: bool,
+    transaction_date: date,
+    currency: str,
+) -> tuple[_ObligationBalances, list[CorrectionForgivenessRestatement]]:
     paid_after = {o.id: Decimal(previous[o.id].cash_paid.amount) for o in obligations}
     forgiven_after = {o.id: Decimal(previous[o.id].forgiven.amount) for o in obligations}
     applied_after = {o.id: Decimal(previous[o.id].credit_applied.amount) for o in obligations}
@@ -548,37 +737,218 @@ async def preview_advance_correction(
                 forgivenAfter=money_response(subtract(forgiven, reduction), currency),
             )
         )
+    return (
+        _ObligationBalances(
+            paid=paid_after,
+            forgiven=forgiven_after,
+            applied=applied_after,
+            excess=excess_resolution,
+        ),
+        restatements,
+    )
+
+
+async def _preserved_surplus_income(
+    session: AsyncSession,
+    *,
+    cancel_intent: AdvanceCancellationDraft | None,
+    settlement_rows: list[_SettlementRow],
+    currency: str,
+) -> dict[UUID, PreservedSurplusIncome]:
     surplus_by_receipt: dict[UUID, PreservedSurplusIncome] = {}
-    if cancel_intent:
-        income_rows = (
-            await session.execute(
-                select(FinanceSettlementIncome, FinanceTransaction)
-                .join(
-                    FinanceTransaction,
-                    FinanceTransaction.id == FinanceSettlementIncome.transaction_id,
-                )
-                .where(
-                    FinanceSettlementIncome.settlement_id.in_(
-                        {settlement.id for _, settlement, _ in settlement_rows}
-                    )
+    if not cancel_intent:
+        return surplus_by_receipt
+    income_rows = (
+        await session.execute(
+            select(FinanceSettlementIncome, FinanceTransaction)
+            .join(
+                FinanceTransaction,
+                FinanceTransaction.id == FinanceSettlementIncome.transaction_id,
+            )
+            .where(
+                FinanceSettlementIncome.settlement_id.in_(
+                    {settlement.id for _, settlement, _ in settlement_rows}
                 )
             )
-        ).all()
-        for income, transaction in income_rows:
-            category_ids = await session.scalars(
-                select(FinanceCategoryAllocation.category_id)
-                .where(
-                    FinanceCategoryAllocation.transaction_id == transaction.id,
-                    FinanceCategoryAllocation.category_id.is_not(None),
-                )
-                .order_by(FinanceCategoryAllocation.category_id)
+        )
+    ).all()
+    for income, transaction in income_rows:
+        category_ids = await session.scalars(
+            select(FinanceCategoryAllocation.category_id)
+            .where(
+                FinanceCategoryAllocation.transaction_id == transaction.id,
+                FinanceCategoryAllocation.category_id.is_not(None),
             )
-            surplus_by_receipt[income.settlement_id] = PreservedSurplusIncome(
-                transactionId=transaction.id,
-                transactionDate=transaction.transaction_date,
-                amount=money_response(income.amount, currency),
-                categoryIds=[category for category in category_ids if category is not None],
-            )
+            .order_by(FinanceCategoryAllocation.category_id)
+        )
+        surplus_by_receipt[income.settlement_id] = PreservedSurplusIncome(
+            transactionId=transaction.id,
+            transactionDate=transaction.transaction_date,
+            amount=money_response(income.amount, currency),
+            categoryIds=[category for category in category_ids if category is not None],
+        )
+    return surplus_by_receipt
+
+
+def _restate_credit_application(
+    *,
+    allocation: FinanceCreditApplicationAllocation,
+    settlement: FinanceSettlement,
+    origin: FinanceCreditOrigin | None,
+    obligation_id: UUID,
+    receivable: UUID,
+    balances: _ObligationBalances,
+    invalid: bool,
+    currency: str,
+    origins: dict[UUID, CreditOriginResponse],
+    source: FinanceAdvance,
+    revision: int,
+) -> CorrectionCreditApplication:
+    assert origin is not None
+    receipt = origins[origin.settlement_id]
+    applied = allocation.applied
+    restored = applied if invalid else min(balances.excess[obligation_id], applied)
+    if not invalid:
+        balances.excess[obligation_id] = subtract(balances.excess[obligation_id], restored)
+    balances.applied[obligation_id] = subtract(balances.applied[obligation_id], restored)
+    effect = None
+    if restored > 0:
+        effect = _allocation_transfer(
+            uuid5(
+                source.id,
+                f"credit-restoration:{revision + 1}:{settlement.id}:{allocation.position}",
+            ),
+            settlement,
+            receipt.liability_account_id,
+            receivable,
+            restored,
+        )
+    return CorrectionCreditApplication(
+        settlementId=settlement.id,
+        confirmationOrder=settlement.confirmation_order,
+        transactionDate=settlement.transaction_date,
+        obligationId=obligation_id,
+        position=allocation.position,
+        applicationTransactionId=allocation.transaction_id,
+        origin=receipt,
+        originalApplied=money_response(allocation.amount, currency),
+        appliedBefore=money_response(applied, currency),
+        appliedAfter=money_response(subtract(applied, restored), currency),
+        restored=money_response(restored, currency),
+        financialEffect=effect,
+    )
+
+
+async def _release_cash_allocation(
+    session: AsyncSession,
+    *,
+    allocation: FinanceSettlementAllocation,
+    settlement: FinanceSettlement,
+    origin: FinanceCreditOrigin | None,
+    obligation_id: UUID,
+    receivable: UUID,
+    balances: _ObligationBalances,
+    invalid: bool,
+    date_changed: bool,
+    attribution: DebtorAttribution | None,
+    cancel_intent: AdvanceCancellationDraft | None,
+    credit_after: dict[UUID, Decimal],
+    returns_by_origin: dict[UUID, list[CorrectionCreditReturn]],
+    source: FinanceAdvance,
+    revision: int,
+    currency: str,
+    surplus_by_receipt: dict[UUID, PreservedSurplusIncome],
+) -> CorrectionCashRelease | None:
+    cash = (
+        allocation.effective_cash_paid
+        if allocation.effective_cash_paid is not None
+        else allocation.cash_paid
+    )
+    released = cash if invalid else min(balances.excess[obligation_id], cash)
+    if released <= 0:
+        return None
+    if (
+        origin is not None
+        and not date_changed
+        and not attribution
+        and not cancel_intent
+        and settlement.id not in credit_after
+        and settlement.id not in returns_by_origin
+        and await session.scalar(
+            select(FinanceCreditApplicationAllocation.settlement_id)
+            .where(FinanceCreditApplicationAllocation.origin_settlement_id == settlement.id)
+            .limit(1)
+        )
+        is not None
+    ):
+        raise problem(
+            409,
+            "finance_advance_correction_ineligible",
+            "Applied receipt Credit requires a coordinated Correction.",
+        )
+    if not invalid:
+        balances.excess[obligation_id] = subtract(balances.excess[obligation_id], released)
+    balances.paid[obligation_id] = subtract(balances.paid[obligation_id], released)
+    prior_credit = credit_after.get(
+        settlement.id,
+        (origin.effective_amount if origin.effective_amount is not None else origin.amount)
+        if origin
+        else Decimal(0),
+    )
+    new_credit = _add(prior_credit, released)
+    credit_after[settlement.id] = new_credit
+    credit_account_id = (
+        origin.liability_account_id if origin else uuid5(settlement.id, "correction-credit-account")
+    )
+    transaction_id = uuid5(
+        source.id, f"cash-release:{revision + 1}:{settlement.id}:{allocation.position}"
+    )
+    effect = _allocation_transfer(
+        transaction_id, settlement, credit_account_id, receivable, released
+    )
+    return CorrectionCashRelease(
+        settlementId=settlement.id,
+        confirmationOrder=settlement.confirmation_order,
+        confirmedAt=settlement.confirmed_at,
+        transactionDate=settlement.transaction_date,
+        receiptAmount=money_response(
+            settlement.effective_cash_amount
+            if settlement.effective_cash_amount is not None
+            else settlement.amount,
+            currency,
+        ),
+        payerParticipantId=settlement.participant_id if attribution or cancel_intent else None,
+        receivingAccountId=settlement.receiving_account_id if cancel_intent else None,
+        preservedSurplusIncome=surplus_by_receipt.get(settlement.id),
+        obligationId=allocation.obligation_id,
+        position=allocation.position,
+        cashBefore=money_response(cash, currency),
+        cashAfter=money_response(subtract(cash, released), currency),
+        released=money_response(released, currency),
+        creditAccountId=credit_account_id,
+        creditBefore=money_response(prior_credit, currency),
+        creditAfter=money_response(new_credit, currency),
+        financialEffect=effect,
+    )
+
+
+async def _restate_allocations(
+    session: AsyncSession,
+    *,
+    source: FinanceAdvance,
+    revision: int,
+    allocation_rows: list[_AllocationRow],
+    previous: dict[UUID, ObligationResponse],
+    balances: _ObligationBalances,
+    date_changed: bool,
+    transaction_date: date,
+    origins: dict[UUID, CreditOriginResponse],
+    attribution: DebtorAttribution | None,
+    cancel_intent: AdvanceCancellationDraft | None,
+    returns_by_origin: dict[UUID, list[CorrectionCreditReturn]],
+    currency: str,
+    surplus_by_receipt: dict[UUID, PreservedSurplusIncome],
+) -> tuple[dict[UUID, Decimal], list[CorrectionCashRelease], list[CorrectionCreditApplication]]:
     credit_after: dict[UUID, Decimal] = {}
     releases: list[CorrectionCashRelease] = []
     applications: list[CorrectionCreditApplication] = []
@@ -591,130 +961,67 @@ async def preview_advance_correction(
         receivable = previous[id].receivable_account_id
         invalid = date_changed and transaction_date > settlement.transaction_date
         if isinstance(allocation, FinanceCreditApplicationAllocation):
-            assert origin is not None
-            receipt = origins[origin.settlement_id]
-            applied = allocation.applied
-            restored = applied if invalid else min(excess_resolution[id], applied)
-            if not invalid:
-                excess_resolution[id] = subtract(excess_resolution[id], restored)
-            applied_after[id] = subtract(applied_after[id], restored)
-            effect = None
-            if restored > 0:
-                effect = _allocation_transfer(
-                    uuid5(
-                        source.id,
-                        f"credit-restoration:{revision + 1}:{settlement.id}:{allocation.position}",
-                    ),
-                    settlement,
-                    receipt.liability_account_id,
-                    receivable,
-                    restored,
-                )
             applications.append(
-                CorrectionCreditApplication(
-                    settlementId=settlement.id,
-                    confirmationOrder=settlement.confirmation_order,
-                    transactionDate=settlement.transaction_date,
-                    obligationId=id,
-                    position=allocation.position,
-                    applicationTransactionId=allocation.transaction_id,
-                    origin=receipt,
-                    originalApplied=money_response(allocation.amount, currency),
-                    appliedBefore=money_response(applied, currency),
-                    appliedAfter=money_response(subtract(applied, restored), currency),
-                    restored=money_response(restored, currency),
-                    financialEffect=effect,
+                _restate_credit_application(
+                    allocation=allocation,
+                    settlement=settlement,
+                    origin=origin,
+                    obligation_id=id,
+                    receivable=receivable,
+                    balances=balances,
+                    invalid=invalid,
+                    currency=currency,
+                    origins=origins,
+                    source=source,
+                    revision=revision,
                 )
             )
             continue
         if allocation.kind != "cash":
             continue
-        cash = (
-            allocation.effective_cash_paid
-            if allocation.effective_cash_paid is not None
-            else allocation.cash_paid
+        release = await _release_cash_allocation(
+            session,
+            allocation=allocation,
+            settlement=settlement,
+            origin=origin,
+            obligation_id=id,
+            receivable=receivable,
+            balances=balances,
+            invalid=invalid,
+            date_changed=date_changed,
+            attribution=attribution,
+            cancel_intent=cancel_intent,
+            credit_after=credit_after,
+            returns_by_origin=returns_by_origin,
+            source=source,
+            revision=revision,
+            currency=currency,
+            surplus_by_receipt=surplus_by_receipt,
         )
-        released = cash if invalid else min(excess_resolution[id], cash)
-        if released <= 0:
-            continue
-        if (
-            origin is not None
-            and not date_changed
-            and not attribution
-            and not cancel_intent
-            and settlement.id not in credit_after
-            and settlement.id not in returns_by_origin
-            and await session.scalar(
-                select(FinanceCreditApplicationAllocation.settlement_id)
-                .where(FinanceCreditApplicationAllocation.origin_settlement_id == settlement.id)
-                .limit(1)
-            )
-            is not None
-        ):
-            raise problem(
-                409,
-                "finance_advance_correction_ineligible",
-                "Applied receipt Credit requires a coordinated Correction.",
-            )
-        if not invalid:
-            excess_resolution[id] = subtract(excess_resolution[id], released)
-        paid_after[id] = subtract(paid_after[id], released)
-        prior_credit = credit_after.get(
-            settlement.id,
-            (origin.effective_amount if origin.effective_amount is not None else origin.amount)
-            if origin
-            else Decimal(0),
-        )
-        new_credit = _add(prior_credit, released)
-        credit_after[settlement.id] = new_credit
-        credit_account_id = (
-            origin.liability_account_id
-            if origin
-            else uuid5(settlement.id, "correction-credit-account")
-        )
-        transaction_id = uuid5(
-            source.id, f"cash-release:{revision + 1}:{settlement.id}:{allocation.position}"
-        )
-        effect = _allocation_transfer(
-            transaction_id, settlement, credit_account_id, receivable, released
-        )
-        releases.append(
-            CorrectionCashRelease(
-                settlementId=settlement.id,
-                confirmationOrder=settlement.confirmation_order,
-                confirmedAt=settlement.confirmed_at,
-                transactionDate=settlement.transaction_date,
-                receiptAmount=money_response(
-                    settlement.effective_cash_amount
-                    if settlement.effective_cash_amount is not None
-                    else settlement.amount,
-                    currency,
-                ),
-                payerParticipantId=settlement.participant_id
-                if attribution or cancel_intent
-                else None,
-                receivingAccountId=settlement.receiving_account_id if cancel_intent else None,
-                preservedSurplusIncome=surplus_by_receipt.get(settlement.id),
-                obligationId=allocation.obligation_id,
-                position=allocation.position,
-                cashBefore=money_response(cash, currency),
-                cashAfter=money_response(subtract(cash, released), currency),
-                released=money_response(released, currency),
-                creditAccountId=credit_account_id,
-                creditBefore=money_response(prior_credit, currency),
-                creditAfter=money_response(new_credit, currency),
-                financialEffect=effect,
-            )
-        )
-    if any(excess_resolution.values()):
-        raise RuntimeError("Settlement Allocations do not reconcile with the Advance")
+        if release is not None:
+            releases.append(release)
+    return credit_after, releases, applications
+
+
+def _projected_obligations(
+    *,
+    source: FinanceAdvance,
+    ledger_id: UUID,
+    obligations: list[FinanceObligation],
+    shares: dict[UUID, Decimal],
+    balances: _ObligationBalances,
+    transaction_date: date,
+    currency: str,
+) -> list[ObligationResponse]:
+    old_participants = {o.participant_id for o in obligations}
+    existing = {o.participant_id: o for o in obligations}
     projected = []
     for id in sorted(old_participants | shares.keys()):
         old = existing.get(id)
         principal = shares.get(id, Decimal(0))
-        cash_paid = paid_after.get(old.id, Decimal(0)) if old else Decimal(0)
-        forgiven = forgiven_after.get(old.id, Decimal(0)) if old else Decimal(0)
-        applied = applied_after.get(old.id, Decimal(0)) if old else Decimal(0)
+        cash_paid = balances.paid.get(old.id, Decimal(0)) if old else Decimal(0)
+        forgiven = balances.forgiven.get(old.id, Decimal(0)) if old else Decimal(0)
+        applied = balances.applied.get(old.id, Decimal(0)) if old else Decimal(0)
         projected.append(
             ObligationResponse(
                 id=old.id if old else uuid5(source.id, f"obligation:{id}"),
@@ -734,7 +1041,20 @@ async def preview_advance_correction(
                 creditApplied=money_response(applied, currency),
             )
         )
-    effects_before = await _effects(session, source)
+    return projected
+
+
+def _preview_effects_after(
+    *,
+    source: FinanceAdvance,
+    projected: list[ObligationResponse],
+    funding: FinanceAccount,
+    funding_account_id: UUID,
+    transaction_date: date,
+    note: str | None,
+    owner_share: Decimal,
+    currency: str,
+) -> list[CorrectionFinancialEffect]:
     effects_after: list[CorrectionFinancialEffect] = []
     for o in projected:
         if Decimal(o.principal.amount) == 0:
@@ -786,7 +1106,26 @@ async def preview_advance_correction(
                 ownerExpense=money_response(owner_share, currency),
             )
         )
-    after = SharedAdvanceResponse(
+    return effects_after
+
+
+def _preview_after_advance(
+    *,
+    source: FinanceAdvance,
+    ledger_id: UUID,
+    funding_account_id: UUID,
+    transaction_date: date,
+    note: str | None,
+    amount: Decimal,
+    owner_share: Decimal,
+    currency: str,
+    before: AdvanceResponse | SharedAdvanceResponse,
+    cancel_intent: AdvanceCancellationDraft | None,
+    date_changed: bool,
+    projected: list[ObligationResponse],
+    effects_after: list[CorrectionFinancialEffect],
+) -> SharedAdvanceResponse:
+    return SharedAdvanceResponse(
         id=source.id,
         ledgerId=ledger_id,
         fundingAccountId=funding_account_id,
@@ -802,6 +1141,21 @@ async def preview_advance_correction(
         obligations=projected,
         transactionIds=sorted(e.transaction_id for e in effects_after),
     )
+
+
+def _account_effects(
+    *,
+    source: FinanceAdvance,
+    account_ids: set[UUID],
+    balances: dict[UUID, FinanceAccountBalance],
+    effects_before: list[CorrectionFinancialEffect],
+    effects_after: list[CorrectionFinancialEffect],
+    restatements: list[CorrectionForgivenessRestatement],
+    previous: dict[UUID, ObligationResponse],
+    releases: list[CorrectionCashRelease],
+    applications: list[CorrectionCreditApplication],
+    currency: str,
+) -> tuple[list[CorrectionAccountEffect], dict[UUID, Decimal]]:
     deltas: dict[UUID, Decimal] = {id: Decimal(0) for id in account_ids}
     for sign, effects in ((-1, effects_before), (1, effects_after)):
         for effect in effects:
@@ -849,6 +1203,25 @@ async def preview_advance_correction(
                 ),
             )
         )
+    return account_effects, deltas
+
+
+async def _participant_positions(
+    session: AsyncSession,
+    *,
+    owner_id: UUID,
+    ledger_id: UUID,
+    cancel_intent: AdvanceCancellationDraft | None,
+    date_changed: bool,
+    attribution: DebtorAttribution | None,
+    applications: list[CorrectionCreditApplication],
+    returns_by_origin: dict[UUID, list[CorrectionCreditReturn]],
+    projected: list[ObligationResponse],
+    previous: dict[UUID, ObligationResponse],
+    origins: dict[UUID, CreditOriginResponse],
+    currency: str,
+    releases: list[CorrectionCashRelease],
+) -> list[CorrectionParticipantPosition]:
     positions = []
     if cancel_intent or date_changed or attribution or applications or returns_by_origin:
         for obligation in projected:
@@ -885,6 +1258,21 @@ async def preview_advance_correction(
                     availableCreditAfter=money_response(available_after, currency),
                 )
             )
+    return positions
+
+
+async def _credit_origin_effects(
+    session: AsyncSession,
+    *,
+    cancel_intent: AdvanceCancellationDraft | None,
+    date_changed: bool,
+    attribution: DebtorAttribution | None,
+    applications: list[CorrectionCreditApplication],
+    credit_after: dict[UUID, Decimal],
+    origins: dict[UUID, CreditOriginResponse],
+    returns_by_origin: dict[UUID, list[CorrectionCreditReturn]],
+    currency: str,
+) -> tuple[list[CorrectionReturnedCreditOrigin], list[CorrectionReturnedCreditOrigin]]:
     returned_origins: list[CorrectionReturnedCreditOrigin] = []
     applied_origins: list[CorrectionReturnedCreditOrigin] = []
     origin_ids = set(returns_by_origin)
@@ -957,21 +1345,57 @@ async def preview_advance_correction(
                     returns=returns,
                 )
             )
-    if cancel_intent:
-        effects_by_account = {effect.account_id: effect for effect in account_effects}
-        if any(
-            Decimal(effects_by_account[o.receivable_account_id].balance_after.amount) != 0
-            for o in projected
-        ) or any(
-            id in balances and balances[id].current_balance != Decimal(origin.available.amount)
-            for origin in origins.values()
-            if (id := origin.liability_account_id) in deltas
-        ):
-            raise problem(
-                409,
-                "finance_advance_correction_ineligible",
-                "The cancellation cannot reconcile the affected receivable or Credit Account.",
-            )
+    return returned_origins, applied_origins
+
+
+def _validate_cancellation_reconciliation(
+    *,
+    account_effects: list[CorrectionAccountEffect],
+    projected: list[ObligationResponse],
+    balances: dict[UUID, FinanceAccountBalance],
+    origins: dict[UUID, CreditOriginResponse],
+    deltas: dict[UUID, Decimal],
+) -> None:
+    effects_by_account = {effect.account_id: effect for effect in account_effects}
+    if any(
+        Decimal(effects_by_account[o.receivable_account_id].balance_after.amount) != 0
+        for o in projected
+    ) or any(
+        id in balances and balances[id].current_balance != Decimal(origin.available.amount)
+        for origin in origins.values()
+        if (id := origin.liability_account_id) in deltas
+    ):
+        raise problem(
+            409,
+            "finance_advance_correction_ineligible",
+            "The cancellation cannot reconcile the affected receivable or Credit Account.",
+        )
+
+
+def _preview_plan(
+    *,
+    source: FinanceAdvance,
+    draft: AdvanceCorrectionDraftV1 | AdvanceDateCorrectionDraft | AdvanceCancellationDraft,
+    date_intent: AdvanceDateCorrectionDraft | None,
+    cancel_intent: AdvanceCancellationDraft | None,
+    attribution: DebtorAttribution | None,
+    before: AdvanceResponse | SharedAdvanceResponse,
+    after: SharedAdvanceResponse,
+    funding_account_id: UUID,
+    effects_before: list[CorrectionFinancialEffect],
+    effects_after: list[CorrectionFinancialEffect],
+    account_effects: list[CorrectionAccountEffect],
+    releases: list[CorrectionCashRelease],
+    restatements: list[CorrectionForgivenessRestatement],
+    applications: list[CorrectionCreditApplication],
+    positions: list[CorrectionParticipantPosition],
+    returned_origins: list[CorrectionReturnedCreditOrigin],
+    applied_origins: list[CorrectionReturnedCreditOrigin],
+    balances: dict[UUID, FinanceAccountBalance],
+    participants: Sequence[FinanceParticipant],
+    settlement_rows: list[_SettlementRow],
+    revision: int,
+) -> AdvanceCorrectionPreview:
     data = {
         "advanceId": source.id,
         "reason": draft.reason,
@@ -1049,6 +1473,241 @@ async def preview_advance_correction(
         json.dumps(state, sort_keys=True, separators=(",", ":"), default=str).encode()
     ).hexdigest()
     return plan
+
+
+async def preview_advance_correction(
+    session: AsyncSession,
+    *,
+    owner_id: UUID,
+    ledger_id: UUID,
+    draft: AdvanceCorrectionDraftV1 | AdvanceDateCorrectionDraft | AdvanceCancellationDraft,
+    lock: bool = False,
+) -> AdvanceCorrectionPreview:
+    await require_advance_ledger(session, owner_id, ledger_id)
+    date_intent = draft if isinstance(draft, AdvanceDateCorrectionDraft) else None
+    cancel_intent = draft if isinstance(draft, AdvanceCancellationDraft) else None
+    scope = await _preview_scope(session, ledger_id=ledger_id, draft=draft)
+    if lock:
+        scope = await _lock_preview_scope(
+            session, ledger_id=ledger_id, draft=draft, cancel_intent=cancel_intent, scope=scope
+        )
+    source = scope.source
+    obligations = scope.obligations
+    settlement_rows = scope.settlement_rows
+    application_rows = scope.application_rows
+    allocation_rows = scope.allocation_rows
+    account_ids = scope.account_ids
+    participant_ids = scope.participant_ids
+    facts = await _prepare_draft_facts(
+        session,
+        owner_id=owner_id,
+        ledger_id=ledger_id,
+        draft=draft,
+        source=source,
+        obligations=obligations,
+        lock=lock,
+    )
+    draft = facts.draft
+    attribution = facts.attribution
+    before = facts.before
+    funding_account_id = facts.funding_account_id
+    transaction_date = facts.transaction_date
+    amount = facts.amount
+    owner_share = facts.owner_share
+    currency = facts.currency
+    shares = facts.shares
+    note = facts.note
+    date_changed = facts.date_changed
+    account_state = await _preview_account_participant_state(
+        session,
+        ledger_id=ledger_id,
+        account_ids=account_ids,
+        participant_ids=participant_ids,
+        funding_account_id=funding_account_id,
+        transaction_date=transaction_date,
+        currency=currency,
+        attribution=attribution,
+        cancel_intent=cancel_intent,
+        obligations=obligations,
+        shares=shares,
+    )
+    balances = account_state.balances
+    funding = account_state.funding
+    participants = account_state.participants
+    _validate_attribution(
+        attribution=attribution,
+        before=before,
+        source=source,
+        obligations=obligations,
+        participants=participants,
+        shares=shares,
+        funding_account_id=funding_account_id,
+        amount=amount,
+        owner_share=owner_share,
+        transaction_date=transaction_date,
+        note=note,
+    )
+    credit = await _preview_credit_context(
+        session,
+        ledger_id=ledger_id,
+        source=source,
+        obligations=obligations,
+        before_obligations=facts.before_obligations,
+        before=before,
+        allocation_rows=allocation_rows,
+        application_rows=application_rows,
+        participant_ids=participant_ids,
+        cancel_intent=cancel_intent,
+        date_changed=date_changed,
+        attribution=attribution,
+        funding_account_id=funding_account_id,
+        amount=amount,
+        owner_share=owner_share,
+        shares=shares,
+        note=note,
+        currency=currency,
+    )
+    previous = credit.previous
+    returns_by_origin = credit.returns_by_origin
+    origins = credit.origins
+    revision = credit.revision
+    obligation_balances, restatements = _forgiveness_restatements(
+        obligations=obligations,
+        previous=previous,
+        shares=shares,
+        settlement_rows=settlement_rows,
+        date_changed=date_changed,
+        transaction_date=transaction_date,
+        currency=currency,
+    )
+    surplus_by_receipt = await _preserved_surplus_income(
+        session,
+        cancel_intent=cancel_intent,
+        settlement_rows=settlement_rows,
+        currency=currency,
+    )
+    credit_after, releases, applications = await _restate_allocations(
+        session,
+        source=source,
+        revision=revision,
+        allocation_rows=allocation_rows,
+        previous=previous,
+        balances=obligation_balances,
+        date_changed=date_changed,
+        transaction_date=transaction_date,
+        origins=origins,
+        attribution=attribution,
+        cancel_intent=cancel_intent,
+        returns_by_origin=returns_by_origin,
+        currency=currency,
+        surplus_by_receipt=surplus_by_receipt,
+    )
+    if any(obligation_balances.excess.values()):
+        raise RuntimeError("Settlement Allocations do not reconcile with the Advance")
+    projected = _projected_obligations(
+        source=source,
+        ledger_id=ledger_id,
+        obligations=obligations,
+        shares=shares,
+        balances=obligation_balances,
+        transaction_date=transaction_date,
+        currency=currency,
+    )
+    effects_before = await _effects(session, source)
+    effects_after = _preview_effects_after(
+        source=source,
+        projected=projected,
+        funding=funding,
+        funding_account_id=funding_account_id,
+        transaction_date=transaction_date,
+        note=note,
+        owner_share=owner_share,
+        currency=currency,
+    )
+    after = _preview_after_advance(
+        source=source,
+        ledger_id=ledger_id,
+        funding_account_id=funding_account_id,
+        transaction_date=transaction_date,
+        note=note,
+        amount=amount,
+        owner_share=owner_share,
+        currency=currency,
+        before=before,
+        cancel_intent=cancel_intent,
+        date_changed=date_changed,
+        projected=projected,
+        effects_after=effects_after,
+    )
+    account_effects, deltas = _account_effects(
+        source=source,
+        account_ids=account_ids,
+        balances=balances,
+        effects_before=effects_before,
+        effects_after=effects_after,
+        restatements=restatements,
+        previous=previous,
+        releases=releases,
+        applications=applications,
+        currency=currency,
+    )
+    positions = await _participant_positions(
+        session,
+        owner_id=owner_id,
+        ledger_id=ledger_id,
+        cancel_intent=cancel_intent,
+        date_changed=date_changed,
+        attribution=attribution,
+        applications=applications,
+        returns_by_origin=returns_by_origin,
+        projected=projected,
+        previous=previous,
+        origins=origins,
+        currency=currency,
+        releases=releases,
+    )
+    returned_origins, applied_origins = await _credit_origin_effects(
+        session,
+        cancel_intent=cancel_intent,
+        date_changed=date_changed,
+        attribution=attribution,
+        applications=applications,
+        credit_after=credit_after,
+        origins=origins,
+        returns_by_origin=returns_by_origin,
+        currency=currency,
+    )
+    if cancel_intent:
+        _validate_cancellation_reconciliation(
+            account_effects=account_effects,
+            projected=projected,
+            balances=balances,
+            origins=origins,
+            deltas=deltas,
+        )
+    return _preview_plan(
+        source=source,
+        draft=draft,
+        date_intent=date_intent,
+        cancel_intent=cancel_intent,
+        attribution=attribution,
+        before=before,
+        after=after,
+        funding_account_id=funding_account_id,
+        effects_before=effects_before,
+        effects_after=effects_after,
+        account_effects=account_effects,
+        releases=releases,
+        restatements=restatements,
+        applications=applications,
+        positions=positions,
+        returned_origins=returned_origins,
+        applied_origins=applied_origins,
+        balances=balances,
+        participants=participants,
+        settlement_rows=settlement_rows,
+        revision=revision,
+    )
 
 
 async def execute_create_advance_correction(
