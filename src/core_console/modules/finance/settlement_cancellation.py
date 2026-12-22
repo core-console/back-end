@@ -35,11 +35,13 @@ from core_console.modules.finance.queries import (
     get_finance_account_for_update,
     require_advance_ledger,
 )
+from core_console.modules.finance.schemas import MoneyResponse
 from core_console.modules.finance.settlement_correction_models import FinanceSettlementCorrection
 from core_console.modules.finance.settlement_correction_schemas import (
     CancellationApplication,
     CancellationOrigin,
     CancellationReturn,
+    CorrectionCashAllocation,
     ReceiptCorrectionFacts,
     ReceiptFinancialEffect,
     SettlementCancellation,
@@ -58,6 +60,7 @@ from core_console.modules.finance.settlement_corrections import (
     _stale_receipt,
 )
 from core_console.modules.finance.settlement_models import FinanceCreditOrigin, FinanceSettlement
+from core_console.modules.finance.settlement_schemas import CreditOriginResponse
 
 ZERO = Decimal(0)
 type Application = tuple[FinanceCreditApplicationAllocation, FinanceSettlement]
@@ -359,13 +362,60 @@ def _original_receipt_facts(facts: ReceiptCorrectionFacts) -> ReceiptCorrectionF
     )
 
 
-async def _build_plan(
-    session: AsyncSession, graph: CancellationGraph, draft: SettlementCancellationDraft
-) -> SettlementCorrectionPreview:
+@dataclass
+class _CancellationHistory:
+    plans: list[dict[str, object]]
+    original: ReceiptCorrectionFacts
+    original_receiving: UUID | None
+
+
+@dataclass
+class _AllocationRelease:
+    releases: dict[UUID, dict[str, Decimal]]
+    order: list[int]
+    allocations: list[CorrectionCashAllocation]
+
+
+@dataclass
+class _ApplicationPlan:
+    applications: list[CancellationApplication]
+    applied_before: dict[UUID, Decimal]
+    applied_after: dict[UUID, Decimal]
+
+
+@dataclass
+class _ReturnPlan:
+    returns: list[CancellationReturn]
+    returned_before: dict[UUID, Decimal]
+    returned_after: dict[UUID, Decimal]
+
+
+@dataclass
+class _OriginPlan:
+    origins: list[CancellationOrigin]
+    available_by_origin: dict[UUID, Decimal]
+
+
+@dataclass
+class _ObligationPlan:
+    before: dict[UUID, ObligationResponse]
+    after: dict[UUID, ObligationResponse]
+
+
+@dataclass
+class _AccountPlan:
+    accounts: list[CorrectionAccountEffect]
+    eligibility: list[tuple[str, str, str, str]]
+
+
+async def _plan_before(
+    session: AsyncSession,
+    graph: CancellationGraph,
+    draft: SettlementCancellationDraft,
+    blockers: list[str],
+) -> ReceiptCorrectionFacts:
     source = graph.source
     currency = source.currency
-    zero = money_response(ZERO, currency)
-    blockers: list[str] = []
     before = await _facts(session, source)
     if source.action_kind == "creditApplication":
         before.amount = money_response(
@@ -380,14 +430,25 @@ async def _build_plan(
             else "The Settlement has an actual or unverified receipt. "
             "Correct its recorded facts instead."
         )
-    history = list(
+    return before
+
+
+async def _cancellation_history(
+    session: AsyncSession,
+    graph: CancellationGraph,
+    before: ReceiptCorrectionFacts,
+    blockers: list[str],
+) -> _CancellationHistory:
+    source = graph.source
+    currency = source.currency
+    plans = list(
         await session.scalars(
             select(FinanceSettlementCorrection.plan)
             .where(FinanceSettlementCorrection.settlement_id == source.id)
             .order_by(FinanceSettlementCorrection.revision)
         )
     )
-    original = ReceiptCorrectionFacts.model_validate(history[0]["before"]) if history else before
+    original = ReceiptCorrectionFacts.model_validate(plans[0]["before"]) if plans else before
     if source.action_kind == "creditApplication":
         originally_applied = _total(
             [a.amount for a, _ in graph.applications if a.settlement_id == source.id]
@@ -406,13 +467,21 @@ async def _build_plan(
     elif source.action_kind == "standard":
         original = _original_receipt_facts(original)
     original_receiving = source.receiving_account_id
-    for prior in history:
+    for prior in plans:
         if change := prior.get("receivingAccountChange"):
             original_receiving = UUID(cast("dict[str, dict[str, str]]", change)["before"]["id"])
             break
+    return _CancellationHistory(
+        plans=plans,
+        original=original,
+        original_receiving=original_receiving,
+    )
+
+
+def _allocation_releases(before: ReceiptCorrectionFacts, zero: MoneyResponse) -> _AllocationRelease:
     releases: dict[UUID, dict[str, Decimal]] = defaultdict(dict)
     order: list[int] = []
-    allocations = []
+    allocations: list[CorrectionCashAllocation] = []
     for allocation in reversed(before.allocations):
         fields = releases[allocation.obligation_id]
         if allocation.forgiven is not None:
@@ -426,8 +495,17 @@ async def _build_plan(
         if amount:
             fields[field] = _add(fields.get(field, ZERO), amount)
             order.append(allocation.position)
+    return _AllocationRelease(releases=releases, order=order, allocations=allocations)
 
-    applications = []
+
+def _application_plan(
+    graph: CancellationGraph,
+    source: FinanceSettlement,
+    releases: dict[UUID, dict[str, Decimal]],
+    blockers: list[str],
+    currency: str,
+) -> _ApplicationPlan:
+    applications: list[CancellationApplication] = []
     applied_before: dict[UUID, Decimal] = defaultdict(Decimal)
     applied_after: dict[UUID, Decimal] = defaultdict(Decimal)
     for a, settlement in graph.applications:
@@ -464,8 +542,20 @@ async def _build_plan(
                 restatementTransactionId=None,
             )
         )
+    return _ApplicationPlan(
+        applications=applications,
+        applied_before=applied_before,
+        applied_after=applied_after,
+    )
 
-    returns = []
+
+def _return_plan(
+    graph: CancellationGraph,
+    source: FinanceSettlement,
+    blockers: list[str],
+    currency: str,
+) -> _ReturnPlan:
+    returns: list[CancellationReturn] = []
     returned_before: dict[UUID, Decimal] = defaultdict(Decimal)
     returned_after: dict[UUID, Decimal] = defaultdict(Decimal)
     for row, settlement in graph.returns:
@@ -496,17 +586,42 @@ async def _build_plan(
                 returnedAfter=money_response(after_return, currency),
             )
         )
+    return _ReturnPlan(
+        returns=returns,
+        returned_before=returned_before,
+        returned_after=returned_after,
+    )
 
-    credit_views = {
+
+async def _credit_views(
+    session: AsyncSession, graph: CancellationGraph, currency: str
+) -> dict[UUID, CreditOriginResponse]:
+    source = graph.source
+    return {
         origin.settlement_id: origin
         for participant_id in sorted(graph.participant_ids)
         for origin in await credit_origins(session, source.ledger_id, participant_id)
         if origin.amount.currency == currency
     }
-    origins = []
-    expected: dict[UUID, Decimal] = {}
-    managed_balances: dict[UUID, Decimal] = {}
-    available_by_origin = {}
+
+
+async def _origin_plan(
+    session: AsyncSession,
+    graph: CancellationGraph,
+    source: FinanceSettlement,
+    original: ReceiptCorrectionFacts,
+    credit_views: dict[UUID, CreditOriginResponse],
+    applied_before: dict[UUID, Decimal],
+    applied_after: dict[UUID, Decimal],
+    returned_before: dict[UUID, Decimal],
+    returned_after: dict[UUID, Decimal],
+    expected: dict[UUID, Decimal],
+    managed_balances: dict[UUID, Decimal],
+    blockers: list[str],
+    currency: str,
+) -> _OriginPlan:
+    origins: list[CancellationOrigin] = []
+    available_by_origin: dict[UUID, Decimal] = {}
     for id, (origin_row, receipt) in sorted(graph.origins.items()):
         origin = credit_views.get(id)
         if origin is None:
@@ -551,9 +666,19 @@ async def _build_plan(
                 availableAfter=money_response(available, currency),
             )
         )
+    return _OriginPlan(origins=origins, available_by_origin=available_by_origin)
 
-    obligations_before = {}
-    obligations_after = {}
+
+def _obligation_plan(
+    graph: CancellationGraph,
+    releases: dict[UUID, dict[str, Decimal]],
+    expected: dict[UUID, Decimal],
+    managed_balances: dict[UUID, Decimal],
+    blockers: list[str],
+    currency: str,
+) -> _ObligationPlan:
+    obligations_before: dict[UUID, ObligationResponse] = {}
+    obligations_after: dict[UUID, ObligationResponse] = {}
     for id, release in sorted(releases.items()):
         obligation = graph.obligations.get(id)
         if obligation is None:
@@ -570,7 +695,14 @@ async def _build_plan(
             Decimal(after.remaining.amount), Decimal(obligation.remaining.amount)
         )
         managed_balances[obligation.receivable_account_id] = Decimal(obligation.remaining.amount)
+    return _ObligationPlan(before=obligations_before, after=obligations_after)
 
+
+def _removed_effect_deltas(
+    graph: CancellationGraph,
+    before: ReceiptCorrectionFacts,
+    blockers: list[str],
+) -> dict[UUID, Decimal]:
     removed = [e for e in graph.effects if e.transaction_id in graph.removed_ids]
     if _total([Decimal(e.income.amount) for e in removed]) != Decimal(
         before.accepted_surplus.amount
@@ -586,8 +718,22 @@ async def _build_plan(
             deltas[movement.account_id] = subtract(
                 deltas[movement.account_id], Decimal(movement.amount.amount)
             )
-    accounts = []
-    eligibility = []
+    return deltas
+
+
+async def _account_plan(
+    session: AsyncSession,
+    graph: CancellationGraph,
+    source: FinanceSettlement,
+    before: ReceiptCorrectionFacts,
+    deltas: dict[UUID, Decimal],
+    expected: dict[UUID, Decimal],
+    managed_balances: dict[UUID, Decimal],
+    blockers: list[str],
+    currency: str,
+) -> _AccountPlan:
+    accounts: list[CorrectionAccountEffect] = []
+    eligibility: list[tuple[str, str, str, str]] = []
     for id in sorted(graph.account_ids):
         balance = await get_finance_account_balance(
             session, ledger_id=source.ledger_id, account_id=id
@@ -621,8 +767,17 @@ async def _build_plan(
                 balanceAfter=money_response(_add(current, deltas[id]), currency),
             )
         )
+    return _AccountPlan(accounts=accounts, eligibility=eligibility)
 
-    positions = []
+
+def _participant_positions(
+    graph: CancellationGraph,
+    obligations_after: dict[UUID, ObligationResponse],
+    available_by_origin: dict[UUID, Decimal],
+    credit_views: dict[UUID, CreditOriginResponse],
+    currency: str,
+) -> list[CorrectionParticipantPosition]:
+    positions: list[CorrectionParticipantPosition] = []
     for participant_id in sorted(graph.participant_ids):
         participant_obligations = [
             o for o in graph.obligations.values() if o.participant_id == participant_id
@@ -659,6 +814,88 @@ async def _build_plan(
                 ),
             )
         )
+    return positions
+
+
+async def _preview_token(
+    session: AsyncSession,
+    graph: CancellationGraph,
+    plan: SettlementCorrectionPreview,
+    plans: list[dict[str, object]],
+    eligibility: list[tuple[str, str, str, str]],
+) -> str:
+    source = graph.source
+    participants = (
+        await session.execute(
+            select(FinanceParticipant.id, FinanceParticipant.updated_at).where(
+                FinanceParticipant.id.in_(graph.participant_ids)
+            )
+        )
+    ).all()
+    return sha256(
+        json.dumps(
+            {
+                "ledger": str(source.ledger_id),
+                "revision": len(plans),
+                "plan": plan.model_dump(mode="json", by_alias=True),
+                "accounts": eligibility,
+                "participants": sorted((str(id), str(updated)) for id, updated in participants),
+                "settlements": sorted(str(id) for id in graph.settlement_ids),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
+
+
+async def _build_plan(
+    session: AsyncSession, graph: CancellationGraph, draft: SettlementCancellationDraft
+) -> SettlementCorrectionPreview:
+    source = graph.source
+    currency = source.currency
+    zero = money_response(ZERO, currency)
+    blockers: list[str] = []
+    before = await _plan_before(session, graph, draft, blockers)
+    history = await _cancellation_history(session, graph, before, blockers)
+    release_plan = _allocation_releases(before, zero)
+    application_plan = _application_plan(graph, source, release_plan.releases, blockers, currency)
+    return_plan = _return_plan(graph, source, blockers, currency)
+    credit_views = await _credit_views(session, graph, currency)
+    expected: dict[UUID, Decimal] = {}
+    managed_balances: dict[UUID, Decimal] = {}
+    origin_plan = await _origin_plan(
+        session,
+        graph,
+        source,
+        history.original,
+        credit_views,
+        application_plan.applied_before,
+        application_plan.applied_after,
+        return_plan.returned_before,
+        return_plan.returned_after,
+        expected,
+        managed_balances,
+        blockers,
+        currency,
+    )
+    obligation_plan = _obligation_plan(
+        graph, release_plan.releases, expected, managed_balances, blockers, currency
+    )
+    deltas = _removed_effect_deltas(graph, before, blockers)
+    account_plan = await _account_plan(
+        session,
+        graph,
+        source,
+        before,
+        deltas,
+        expected,
+        managed_balances,
+        blockers,
+        currency,
+    )
+    positions = _participant_positions(
+        graph, obligation_plan.after, origin_plan.available_by_origin, credit_views, currency
+    )
     plan = SettlementCorrectionPreview(
         previewToken="",
         settlementId=source.id,
@@ -677,54 +914,36 @@ async def _build_plan(
         after=ReceiptCorrectionFacts(
             amount=zero,
             forgivenessAmount=zero if before.forgiveness_amount is not None else None,
-            allocations=list(reversed(allocations)),
+            allocations=list(reversed(release_plan.allocations)),
             retainedCredit=zero,
             acceptedSurplus=zero,
             categoryId=None,
         ),
-        obligationsBefore=list(obligations_before.values()),
-        obligationsAfter=list(obligations_after.values()),
+        obligationsBefore=list(obligation_plan.before.values()),
+        obligationsAfter=list(obligation_plan.after.values()),
         financialEffectsBefore=graph.effects,
         financialEffectsAfter=[
             e for e in graph.effects if e.transaction_id not in graph.removed_ids
         ],
-        accountEffects=accounts,
+        accountEffects=account_plan.accounts,
         cancellation=SettlementCancellation(
             targetKind=cast(
                 Literal["standard", "creditApplication", "creditReturn"], source.action_kind
             ),
             cashDidNotOccur=draft.cash_did_not_occur,
             blockedReasons=blockers,
-            original=original,
-            originalReceivingAccountId=original_receiving,
+            original=history.original,
+            originalReceivingAccountId=history.original_receiving,
             payingAccountId=source.paying_account_id,
-            allocationReleaseOrder=order,
-            applications=applications,
-            returns=returns,
-            origins=origins,
+            allocationReleaseOrder=release_plan.order,
+            applications=application_plan.applications,
+            returns=return_plan.returns,
+            origins=origin_plan.origins,
         ),
     )
-    participants = (
-        await session.execute(
-            select(FinanceParticipant.id, FinanceParticipant.updated_at).where(
-                FinanceParticipant.id.in_(graph.participant_ids)
-            )
-        )
-    ).all()
-    plan.preview_token = sha256(
-        json.dumps(
-            {
-                "ledger": str(source.ledger_id),
-                "revision": len(history),
-                "plan": plan.model_dump(mode="json", by_alias=True),
-                "accounts": eligibility,
-                "participants": sorted((str(id), str(updated)) for id, updated in participants),
-                "settlements": sorted(str(id) for id in graph.settlement_ids),
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode()
-    ).hexdigest()
+    plan.preview_token = await _preview_token(
+        session, graph, plan, history.plans, account_plan.eligibility
+    )
     return plan
 
 
