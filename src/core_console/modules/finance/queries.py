@@ -10,6 +10,7 @@ from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+from core_console.modules.finance.errors import problem
 from core_console.modules.finance.models import (
     FinanceAccount,
     FinanceAccountMovement,
@@ -503,3 +504,32 @@ async def get_earliest_finance_account_transaction_date(
         )
     )
     return await session.scalar(statement)
+
+
+async def require_advance_ledger(session: AsyncSession, owner_id: UUID, ledger_id: UUID) -> None:
+    """Require one Ledger owned by the acting user for Advance and Settlement routes."""
+    if (
+        await session.scalar(
+            select(FinanceLedger.id).where(
+                FinanceLedger.id == ledger_id, FinanceLedger.owner_id == owner_id
+            )
+        )
+        is None
+    ):
+        raise problem(404, "finance_ledger_not_found", "Finance Ledger was not found.")
+
+
+async def require_ledger_participant(
+    session: AsyncSession, *, owner_id: UUID, ledger_id: UUID, participant_id: UUID
+) -> None:
+    """Require one Participant scoped to an owned Ledger."""
+    await require_advance_ledger(session, owner_id, ledger_id)
+    if (
+        await session.scalar(
+            select(FinanceParticipant.id).where(
+                FinanceParticipant.id == participant_id, FinanceParticipant.ledger_id == ledger_id
+            )
+        )
+        is None
+    ):
+        raise problem(404, "finance_participant_not_found", "Participant was not found.")

@@ -9,12 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_console.modules.finance.advance_models import FinanceObligation
-from core_console.modules.finance.advances import (
-    _money,
-    _problem,
-    list_participant_obligations,
-    require_advance_ledger,
-)
+from core_console.modules.finance.advances import list_participant_obligations
+from core_console.modules.finance.errors import problem
 from core_console.modules.finance.models import (
     FinanceAccountMovement,
     FinanceCategoryAllocation,
@@ -22,7 +18,11 @@ from core_console.modules.finance.models import (
     FinanceTransaction,
 )
 from core_console.modules.finance.money import subtract_money_amounts_exact as subtract
-from core_console.modules.finance.queries import get_finance_account_for_update
+from core_console.modules.finance.projections import money_response
+from core_console.modules.finance.queries import (
+    get_finance_account_for_update,
+    require_advance_ledger,
+)
 from core_console.modules.finance.settlement_models import (
     FinanceSettlement,
     FinanceSettlementAllocation,
@@ -67,7 +67,7 @@ async def preview_forgiveness(
     )
     participant = await session.scalar(query.with_for_update() if lock else query)
     if participant is None:
-        raise _problem(404, "finance_participant_not_found", "Participant was not found.")
+        raise problem(404, "finance_participant_not_found", "Participant was not found.")
     obligations = await list_participant_obligations(
         session, owner_id=owner_id, ledger_id=ledger_id, participant_id=draft.participant_id
     )
@@ -81,7 +81,7 @@ async def preview_forgiveness(
     }
     token = sha256(json.dumps(state, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     if lock and isinstance(draft, ForgivenessCommandV5) and draft.preview_token != token:
-        raise _problem(
+        raise problem(
             409,
             "finance_settlement_preview_stale",
             "Debt state changed. Refresh the preview and confirm again.",
@@ -93,7 +93,7 @@ async def preview_forgiveness(
         or Decimal(row.remaining.amount) <= 0
         for row in rows
     ):
-        raise _problem(
+        raise problem(
             422,
             "validation_error",
             "Select outstanding eligible Obligations in this Participant and currency only.",
@@ -112,22 +112,22 @@ async def preview_forgiveness(
                     obligationId=row.id,
                     advanceId=row.advance_id,
                     sourceDate=row.source_date,
-                    forgiven=_money(forgiven, currency),
-                    remainingAfter=_money(subtract(remaining, forgiven), currency),
+                    forgiven=money_response(forgiven, currency),
+                    remainingAfter=money_response(subtract(remaining, forgiven), currency),
                 )
             )
             left = subtract(left, forgiven)
     if left > 0:
-        raise _problem(422, "validation_error", "Forgiveness exceeds selected outstanding debt.")
-    amount = _money(Decimal(draft.amount.amount), currency)
+        raise problem(422, "validation_error", "Forgiveness exceeds selected outstanding debt.")
+    amount = money_response(Decimal(draft.amount.amount), currency)
     return ForgivenessPreview(
         selected_allocation_order=[row.id for row in rows],
         previewToken=token,
         amount=amount,
         expense=amount,
         allocations=allocations,
-        outstandingBefore=_money(total, currency),
-        outstandingAfter=_money(subtract(total, Decimal(amount.amount)), currency),
+        outstandingBefore=money_response(total, currency),
+        outstandingAfter=money_response(subtract(total, Decimal(amount.amount)), currency),
     )
 
 

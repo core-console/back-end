@@ -6,12 +6,12 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_console.modules.finance.advances import _money
 from core_console.modules.finance.credit_application_models import (
     FinanceCreditApplicationAllocation,
 )
 from core_console.modules.finance.credit_return_models import FinanceCreditReturnFragment
 from core_console.modules.finance.money import subtract_money_amounts_exact as subtract
+from core_console.modules.finance.projections import money_response
 from core_console.modules.finance.settlement_models import FinanceCreditOrigin, FinanceSettlement
 from core_console.modules.finance.settlement_schemas import CreditOriginResponse
 
@@ -57,13 +57,15 @@ def _origin_response(
         transactionDate=settlement.transaction_date,
         confirmedAt=settlement.confirmed_at,
         confirmationOrder=settlement.confirmation_order,
-        amount=_money(amount, settlement.currency),
-        available=_money(subtract(subtract(amount, applied), returned), settlement.currency),
+        amount=money_response(amount, settlement.currency),
+        available=money_response(
+            subtract(subtract(amount, applied), returned), settlement.currency
+        ),
         hasReturnedCredit=True if returned else None,
     )
 
 
-async def _credit_origins(
+async def credit_origins(
     session: AsyncSession, ledger_id: UUID, participant_id: UUID
 ) -> list[CreditOriginResponse]:
     rows = (
@@ -124,3 +126,7 @@ async def _credit_origins(
         )
         for origin, settlement in rows
     ]
+
+
+# Retain the private import path while callers transition to the formal helper.
+_credit_origins = credit_origins

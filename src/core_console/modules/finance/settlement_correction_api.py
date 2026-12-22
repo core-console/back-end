@@ -1,6 +1,6 @@
 """Authoritative preview, durable confirmation and immutable correction history."""
 
-from typing import Annotated, Any, cast
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Request
@@ -9,8 +9,9 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_console.database.dependencies import get_session
-from core_console.modules.finance.advances import _problem, require_advance_ledger
-from core_console.modules.finance.api import _run_finance_workflow
+from core_console.modules.finance.errors import problem
+from core_console.modules.finance.openapi_support import header_parameter, inline_schema_refs
+from core_console.modules.finance.queries import require_advance_ledger
 from core_console.modules.finance.settlement_cancellation import preview_settlement_cancellation
 from core_console.modules.finance.settlement_correction_schemas import (
     SettlementAccountCorrectionCommandV4,
@@ -32,11 +33,12 @@ from core_console.modules.finance.settlement_corrections import (
     list_settlement_corrections,
     preview_settlement_correction,
 )
-from core_console.modules.finance.submission_api import _header_parameter, _post_create
+from core_console.modules.finance.submission_api import post_create
 from core_console.modules.finance.submission_schemas import (
     SettlementCorrectionCreatedReceipt,
     SettlementCorrectionFailureResponse,
 )
+from core_console.modules.finance.workflow import run_finance_workflow
 from core_console.modules.users.dependencies import require_active_user
 from core_console.modules.users.identity import CurrentUser
 from core_console.problems import ProblemDetails
@@ -49,7 +51,6 @@ _ERRORS: dict[int | str, dict[str, Any]] = {
 
 def _request_schema(model: type[SettlementCorrectionDraftV2]) -> dict[str, object]:
     schema = model.model_json_schema()
-    definitions = schema.pop("$defs")
     schema["required"].remove("forgivenessAmount")
     schema["properties"]["forgivenessAmount"]["description"] = (
         "Required for version 2 forgiveness and combined Corrections. "
@@ -63,15 +64,6 @@ def _request_schema(model: type[SettlementCorrectionDraftV2]) -> dict[str, objec
     schema["properties"]["correctedParticipantId"] = attribution_model.model_json_schema()[
         "properties"
     ]["correctedParticipantId"]
-
-    def inline(value: Any) -> Any:
-        if isinstance(value, dict):
-            if "$ref" in value:
-                return inline(definitions[value["$ref"].rsplit("/", 1)[1]])
-            return {key: inline(item) for key, item in value.items()}
-        if isinstance(value, list):
-            return [inline(item) for item in value]
-        return value
 
     account_model = (
         SettlementAccountCorrectionCommandV4
@@ -90,7 +82,7 @@ def _request_schema(model: type[SettlementCorrectionDraftV2]) -> dict[str, objec
     )
     return {
         "anyOf": [
-            cast(dict[str, object], inline(schema)),
+            inline_schema_refs(schema),
             account_model.model_json_schema(),
             date_model.model_json_schema(),
             cancellation_model.model_json_schema(),
@@ -119,7 +111,7 @@ async def post_preview(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> SettlementCorrectionPreview:
-    await _run_finance_workflow(require_advance_ledger(session, actor.id, ledger_id))
+    await run_finance_workflow(require_advance_ledger(session, actor.id, ledger_id))
     try:
         draft: (
             SettlementCorrectionDraftV1
@@ -135,16 +127,16 @@ async def post_preview(
             | SettlementCancellationDraft
         ).validate_json(await request.body())
     except ValidationError:
-        raise _problem(
+        raise problem(
             422, "validation_error", "The request did not satisfy the API contract."
         ) from None
     if isinstance(draft, SettlementCancellationDraft):
-        return await _run_finance_workflow(
+        return await run_finance_workflow(
             preview_settlement_cancellation(
                 session, owner_id=actor.id, ledger_id=ledger_id, draft=draft
             )
         )
-    return await _run_finance_workflow(
+    return await run_finance_workflow(
         preview_settlement_correction(session, owner_id=actor.id, ledger_id=ledger_id, draft=draft)
     )
 
@@ -162,9 +154,9 @@ async def post_preview(
     openapi_extra={
         "security": [],
         "parameters": [
-            _header_parameter("Idempotency-Key", format="uuid"),
-            _header_parameter("Finance-Command-Version"),
-            _header_parameter("Finance-Submission-Owner", format="uuid"),
+            header_parameter("Idempotency-Key", format="uuid"),
+            header_parameter("Finance-Command-Version"),
+            header_parameter("Finance-Submission-Owner", format="uuid"),
         ],
         "requestBody": {
             "required": True,
@@ -180,7 +172,7 @@ async def post_correction(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> JSONResponse:
-    return await _post_create(
+    return await post_create(
         request, actor, session, "createFinanceSettlementCorrection", ledger_id
     )
 
@@ -198,7 +190,7 @@ async def get_correction(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> SettlementCorrectionResponse:
-    return await _run_finance_workflow(
+    return await run_finance_workflow(
         inspect_settlement_correction(
             session, owner_id=actor.id, ledger_id=ledger_id, correction_id=correction_id
         )
@@ -218,7 +210,7 @@ async def get_history(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> list[SettlementCorrectionResponse]:
-    return await _run_finance_workflow(
+    return await run_finance_workflow(
         list_settlement_corrections(
             session, owner_id=actor.id, ledger_id=ledger_id, settlement_id=settlement_id
         )

@@ -3,7 +3,6 @@
 import json
 from decimal import Decimal
 from hashlib import sha256
-from typing import cast
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
@@ -30,50 +29,27 @@ from core_console.modules.finance.advance_schemas import (
 from core_console.modules.finance.credit_application_models import (
     FinanceCreditApplicationAllocation,
 )
+from core_console.modules.finance.errors import problem
 from core_console.modules.finance.models import (
     FinanceAccount,
     FinanceAccountMovement,
     FinanceCategoryAllocation,
-    FinanceLedger,
     FinanceParticipant,
     FinanceTransaction,
 )
-from core_console.modules.finance.money import CurrencyCode, Money, subtract_money_amounts_exact
+from core_console.modules.finance.money import subtract_money_amounts_exact
+from core_console.modules.finance.projections import money_response
 from core_console.modules.finance.queries import (
     get_finance_account_balance,
     get_finance_account_for_update,
+    require_advance_ledger,
+    require_ledger_participant,
 )
-from core_console.modules.finance.schemas import MoneyResponse
 from core_console.modules.finance.settlement_models import FinanceSettlementAllocation
-from core_console.problems import ApplicationProblem
 
-
-def _problem(status: int, code: str, detail: str) -> ApplicationProblem:
-    from http import HTTPStatus
-
-    return ApplicationProblem(
-        status=status,
-        title="Unprocessable Entity" if status == 422 else HTTPStatus(status).phrase,
-        code=code,
-        detail=detail,
-    )
-
-
-async def require_advance_ledger(session: AsyncSession, owner_id: UUID, ledger_id: UUID) -> None:
-    if (
-        await session.scalar(
-            select(FinanceLedger.id).where(
-                FinanceLedger.id == ledger_id, FinanceLedger.owner_id == owner_id
-            )
-        )
-        is None
-    ):
-        raise _problem(404, "finance_ledger_not_found", "Finance Ledger was not found.")
-
-
-def _money(amount: Decimal, currency: str) -> MoneyResponse:
-    value = Money(amount=amount, currency=cast(CurrencyCode, currency))
-    return MoneyResponse(amount=value.canonical_amount, currency=value.currency)
+# Retain private import paths while callers transition to the formal helpers.
+_problem = problem
+_money = money_response
 
 
 def _shares(draft: AdvanceDraftV1 | AdvanceDraftV2) -> list[tuple[UUID, Decimal]]:
@@ -105,7 +81,7 @@ async def preview_advance(
         session, ledger_id=ledger_id, account_id=draft.funding_account_id
     )
     if balance is None:
-        raise _problem(404, "finance_account_not_found", "Funding Account was not found.")
+        raise problem(404, "finance_account_not_found", "Funding Account was not found.")
     await require_unmanaged_accounts(session, [draft.funding_account_id])
     account = balance.account
     participant_ids = [participant_id for participant_id, _ in _shares(draft)]
@@ -119,19 +95,21 @@ async def preview_advance(
     )
     participants = (await session.scalars(query.with_for_update() if lock else query)).all()
     if len(participants) != len(participant_ids):
-        raise _problem(404, "finance_participant_not_found", "Participant was not found.")
+        raise problem(404, "finance_participant_not_found", "Participant was not found.")
     if account.status != "active":
-        raise _problem(409, "finance_account_archived", "Funding Account is archived.")
+        raise problem(409, "finance_account_archived", "Funding Account is archived.")
     if any(participant.status != "active" for participant in participants):
-        raise _problem(
+        raise problem(
             409, "finance_participant_archived", "New Advances require an active Participant."
         )
     if isinstance(draft, AdvanceDraftV1) and account.nature != "asset":
-        raise _problem(422, "validation_error", "T02 requires an Asset funding Account.")
+        raise problem(
+            422, "validation_error", "Version 1 Advances require an Asset funding Account."
+        )
     if draft.amount.currency != account.currency:
-        raise _problem(422, "validation_error", "Funding and shares must use the Account currency.")
+        raise problem(422, "validation_error", "Funding and shares must use the Account currency.")
     if draft.transaction_date < account.tracking_start_date:
-        raise _problem(
+        raise problem(
             422,
             "validation_error",
             "Advance date cannot precede the funding Account Tracking Start Date.",
@@ -151,7 +129,7 @@ async def preview_advance(
             account.currency,
             account.status,
             account.tracking_start_date.isoformat(),
-            _money(balance.current_balance, account.currency).amount,
+            money_response(balance.current_balance, account.currency).amount,
         ],
     }
     if isinstance(draft, AdvanceDraftV1):
@@ -171,10 +149,10 @@ async def preview_advance(
     after = subtract_money_amounts_exact(balance.current_balance, funding_delta)
     preview = AdvancePreview(
         previewToken=token,
-        fundingBalance=_money(balance.current_balance, account.currency),
-        fundingBalanceAfter=_money(after, account.currency),
-        ownerExpense=_money(Decimal(draft.owner_share.amount), account.currency),
-        receivableIncrease=_money(
+        fundingBalance=money_response(balance.current_balance, account.currency),
+        fundingBalanceAfter=money_response(after, account.currency),
+        ownerExpense=money_response(Decimal(draft.owner_share.amount), account.currency),
+        receivableIncrease=money_response(
             subtract_money_amounts_exact(
                 Decimal(draft.amount.amount), Decimal(draft.owner_share.amount)
             ),
@@ -187,7 +165,7 @@ async def preview_advance(
         **preview.model_dump(by_alias=True),
         participantReceivables=[
             ParticipantReceivablePreview(
-                participantId=participant_id, principal=_money(principal, account.currency)
+                participantId=participant_id, principal=money_response(principal, account.currency)
             )
             for participant_id, principal in _shares(draft)
         ],
@@ -206,7 +184,7 @@ async def execute_create_advance(
         session, owner_id=owner_id, ledger_id=ledger_id, draft=command, lock=True
     )
     if preview.preview_token != command.preview_token:
-        raise _problem(
+        raise problem(
             409,
             "finance_advance_preview_stale",
             "Advance references or balance changed. Refresh the preview and confirm again.",
@@ -386,7 +364,7 @@ def _obligation(
     forgiven: Decimal = Decimal(0),
     credit: Decimal = Decimal(0),
 ) -> ObligationResponse:
-    principal = _money(obligation.principal, obligation.currency)
+    principal = money_response(obligation.principal, obligation.currency)
     return ObligationResponse(
         id=obligation.id,
         ledgerId=obligation.ledger_id,
@@ -395,10 +373,10 @@ def _obligation(
         sourceDate=advance.transaction_date,
         receivableAccountId=obligation.receivable_account_id,
         principal=principal,
-        cashPaid=_money(paid, obligation.currency),
-        forgiven=_money(forgiven, obligation.currency),
-        creditApplied=_money(credit, obligation.currency),
-        remaining=_money(
+        cashPaid=money_response(paid, obligation.currency),
+        forgiven=money_response(forgiven, obligation.currency),
+        creditApplied=money_response(credit, obligation.currency),
+        remaining=money_response(
             subtract_money_amounts_exact(
                 subtract_money_amounts_exact(
                     subtract_money_amounts_exact(obligation.principal, paid), forgiven
@@ -423,7 +401,7 @@ async def inspect_advance(
         )
     ).all()
     if not results:
-        raise _problem(404, "finance_advance_not_found", "Advance was not found.")
+        raise problem(404, "finance_advance_not_found", "Advance was not found.")
     advance, obligation = results[0]
     paid = await _resolution_totals(session, [row.id for _, row in results])
     total = advance.owner_share
@@ -439,8 +417,8 @@ async def inspect_advance(
         "originalTransactionDate": advance.original_transaction_date,
         "note": advance.note,
         "confirmedAt": advance.confirmed_at,
-        "amount": _money(total, obligation.currency),
-        "ownerShare": _money(advance.owner_share, obligation.currency),
+        "amount": money_response(total, obligation.currency),
+        "ownerShare": money_response(advance.owner_share, obligation.currency),
         # Totals retain entries for confirmed Allocations with zero effective value.
         "hasConfirmedAllocations": bool(paid),
         "cancelled": True if advance.cancelled else None,
@@ -478,21 +456,6 @@ async def inspect_advance(
             ],
         }
     )
-
-
-async def require_ledger_participant(
-    session: AsyncSession, *, owner_id: UUID, ledger_id: UUID, participant_id: UUID
-) -> None:
-    await require_advance_ledger(session, owner_id, ledger_id)
-    if (
-        await session.scalar(
-            select(FinanceParticipant.id).where(
-                FinanceParticipant.id == participant_id, FinanceParticipant.ledger_id == ledger_id
-            )
-        )
-        is None
-    ):
-        raise _problem(404, "finance_participant_not_found", "Participant was not found.")
 
 
 async def list_participant_obligations(

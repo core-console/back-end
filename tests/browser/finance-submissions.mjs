@@ -252,7 +252,7 @@ async function run(scenario) {
         await page.getByRole("menuitem", { name: "Create Ledger" }).click();
         form = page.getByRole("dialog", { name: "Create Ledger" });
       }
-      await page.getByLabel("Ledger name").fill(`T11 ${scenario}`);
+      await page.getByLabel("Ledger name").fill(`Recovery ${scenario}`);
       await page
         .getByRole("button", {
           name: form ? "Create" : "Create Ledger",

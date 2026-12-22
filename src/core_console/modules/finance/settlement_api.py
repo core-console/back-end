@@ -1,6 +1,6 @@
 """Backend producer HTTP boundary for versioned Settlement workflows."""
 
-from typing import Annotated, Any, cast
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Request
@@ -9,8 +9,9 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_console.database.dependencies import get_session
-from core_console.modules.finance.advances import _problem, require_advance_ledger
-from core_console.modules.finance.api import _run_finance_workflow
+from core_console.modules.finance.errors import problem
+from core_console.modules.finance.openapi_support import header_parameter, inline_schema_refs
+from core_console.modules.finance.queries import require_advance_ledger
 from core_console.modules.finance.settlement_schemas import (
     CombinedSettlementCommandV6,
     CombinedSettlementDraftV6,
@@ -47,11 +48,12 @@ from core_console.modules.finance.settlements import (
     participant_positions,
     preview_settlement,
 )
-from core_console.modules.finance.submission_api import _header_parameter, _post_create
+from core_console.modules.finance.submission_api import post_create
 from core_console.modules.finance.submission_schemas import (
     SettlementCreatedReceipt,
     SettlementFailureResponse,
 )
+from core_console.modules.finance.workflow import run_finance_workflow
 from core_console.modules.users.dependencies import require_active_user
 from core_console.modules.users.identity import CurrentUser
 from core_console.problems import ProblemDetails
@@ -64,19 +66,7 @@ _READ_ERRORS: dict[int | str, dict[str, Any]] = {
 
 
 def _request_schema(model: Any) -> dict[str, object]:
-    schema = TypeAdapter(model).json_schema()
-    definitions = schema.pop("$defs", {})
-
-    def inline(value: Any) -> Any:
-        if isinstance(value, dict):
-            if "$ref" in value:
-                return inline(definitions[value["$ref"].rsplit("/", 1)[1]])
-            return {key: inline(item) for key, item in value.items()}
-        if isinstance(value, list):
-            return [inline(item) for item in value]
-        return value
-
-    return cast(dict[str, object], inline(schema))
+    return inline_schema_refs(TypeAdapter(model).json_schema())
 
 
 @router.post(
@@ -125,7 +115,7 @@ async def post_preview(
     | CreditReturnPreview
     | CreditApplicationPreview
 ):
-    await _run_finance_workflow(require_advance_ledger(session, actor.id, ledger_id))
+    await run_finance_workflow(require_advance_ledger(session, actor.id, ledger_id))
     try:
         draft: (
             SettlementDraftV1
@@ -147,10 +137,10 @@ async def post_preview(
             | CreditApplicationDraftV7
         ).validate_json(await request.body())
     except ValidationError:
-        raise _problem(
+        raise problem(
             422, "validation_error", "The request did not satisfy the API contract."
         ) from None
-    return await _run_finance_workflow(
+    return await run_finance_workflow(
         preview_settlement(session, owner_id=actor.id, ledger_id=ledger_id, draft=draft)
     )
 
@@ -190,9 +180,9 @@ async def post_preview(
     openapi_extra={
         "security": [],
         "parameters": [
-            _header_parameter("Idempotency-Key", format="uuid"),
-            _header_parameter("Finance-Command-Version"),
-            _header_parameter("Finance-Submission-Owner", format="uuid"),
+            header_parameter("Idempotency-Key", format="uuid"),
+            header_parameter("Finance-Command-Version"),
+            header_parameter("Finance-Submission-Owner", format="uuid"),
         ],
         "requestBody": {
             "required": True,
@@ -219,7 +209,7 @@ async def post_settlement(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> JSONResponse:
-    return await _post_create(request, actor, session, "createFinanceSettlement", ledger_id)
+    return await post_create(request, actor, session, "createFinanceSettlement", ledger_id)
 
 
 @router.get(
@@ -235,7 +225,7 @@ async def get_settlement(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> SettlementSource:
-    return await _run_finance_workflow(
+    return await run_finance_workflow(
         inspect_settlement(
             session, owner_id=actor.id, ledger_id=ledger_id, settlement_id=settlement_id
         )
@@ -260,7 +250,7 @@ async def get_settlements(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> list[SettlementHistorySummary]:
-    return await _run_finance_workflow(
+    return await run_finance_workflow(
         list_participant_settlements(
             session, owner_id=actor.id, ledger_id=ledger_id, participant_id=participant_id
         )
@@ -283,7 +273,7 @@ async def get_credits(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> list[CreditOriginResponse]:
-    return await _run_finance_workflow(
+    return await run_finance_workflow(
         list_participant_credits(
             session, owner_id=actor.id, ledger_id=ledger_id, participant_id=participant_id
         )
@@ -305,7 +295,7 @@ async def get_positions(
     actor: Annotated[CurrentUser, Depends(require_active_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> list[ParticipantPositionResponse]:
-    return await _run_finance_workflow(
+    return await run_finance_workflow(
         participant_positions(
             session, owner_id=actor.id, ledger_id=ledger_id, participant_id=participant_id
         )

@@ -16,13 +16,7 @@ from core_console.modules.finance.advance_correction_models import (
 )
 from core_console.modules.finance.advance_models import FinanceAdvance, FinanceObligation
 from core_console.modules.finance.advance_protection import require_unmanaged_accounts
-from core_console.modules.finance.advances import (
-    _money,
-    _problem,
-    list_participant_obligations,
-    require_advance_ledger,
-    require_ledger_participant,
-)
+from core_console.modules.finance.advances import list_participant_obligations
 from core_console.modules.finance.credit_application_models import (
     FinanceCreditApplicationAllocation,
 )
@@ -36,7 +30,8 @@ from core_console.modules.finance.credit_returns import (
     inspect_credit_return,
     preview_credit_return,
 )
-from core_console.modules.finance.credits import _credit_origins
+from core_console.modules.finance.credits import credit_origins
+from core_console.modules.finance.errors import problem
 from core_console.modules.finance.forgiveness import (
     execute_create_forgiveness,
     preview_forgiveness,
@@ -51,10 +46,13 @@ from core_console.modules.finance.models import (
 )
 from core_console.modules.finance.money import allocation_amount_totals
 from core_console.modules.finance.money import subtract_money_amounts_exact as subtract
+from core_console.modules.finance.projections import money_response
 from core_console.modules.finance.queries import (
     get_finance_account_balance,
     get_finance_account_for_update,
     get_finance_category,
+    require_advance_ledger,
+    require_ledger_participant,
 )
 from core_console.modules.finance.schemas import MoneyResponse
 from core_console.modules.finance.settlement_correction_models import (
@@ -172,7 +170,7 @@ async def preview_settlement(
         session, ledger_id=ledger_id, account_id=draft.receiving_account_id
     )
     if balance is None:
-        raise _problem(404, "finance_account_not_found", "Receiving Account was not found.")
+        raise problem(404, "finance_account_not_found", "Receiving Account was not found.")
     await require_unmanaged_accounts(session, [draft.receiving_account_id])
     query = (
         select(FinanceParticipant)
@@ -183,16 +181,16 @@ async def preview_settlement(
     )
     participant = await session.scalar(query.with_for_update() if lock else query)
     if participant is None:
-        raise _problem(404, "finance_participant_not_found", "Participant was not found.")
+        raise problem(404, "finance_participant_not_found", "Participant was not found.")
     account = balance.account
     if account.status != "active":
-        raise _problem(409, "finance_account_archived", "Receiving Account is archived.")
+        raise problem(409, "finance_account_archived", "Receiving Account is archived.")
     if account.currency != draft.amount.currency:
-        raise _problem(
+        raise problem(
             422, "validation_error", "Receipt and receiving Account must use one currency."
         )
     if draft.transaction_date < account.tracking_start_date:
-        raise _problem(
+        raise problem(
             422, "validation_error", "Receipt predates the receiving Account Tracking Start Date."
         )
     obligations = await list_participant_obligations(
@@ -224,8 +222,8 @@ async def preview_settlement(
                     obligationId=row.id,
                     advanceId=row.advance_id,
                     sourceDate=row.source_date,
-                    cashPaid=_money(paid, account.currency),
-                    remainingAfter=_money(subtract(remaining, paid), account.currency),
+                    cashPaid=money_response(paid, account.currency),
+                    remainingAfter=money_response(subtract(remaining, paid), account.currency),
                 )
             )
             left = subtract(left, paid)
@@ -247,14 +245,14 @@ async def preview_settlement(
             account.currency,
             account.status,
             account.tracking_start_date.isoformat(),
-            _money(balance.current_balance, account.currency).amount,
+            money_response(balance.current_balance, account.currency).amount,
         ],
         "participant": [str(participant.updated_at), participant.name, participant.status],
         "obligations": [row.model_dump(mode="json", by_alias=True) for row in eligible],
     }
     credit = Decimal(0)
     if isinstance(draft, (SettlementDraftV2, SettlementDraftV3)):
-        origins = await _credit_origins(session, ledger_id, draft.participant_id)
+        origins = await credit_origins(session, ledger_id, draft.participant_id)
         state["creditOrigins"] = [row.model_dump(mode="json", by_alias=True) for row in origins]
         for origin in origins:
             if origin.amount.currency == account.currency:
@@ -267,30 +265,30 @@ async def preview_settlement(
                 session, ledger_id=ledger_id, category_id=category_id, for_update=lock
             )
             if category is None:
-                raise _problem(404, "finance_category_not_found", "Income Category was not found.")
+                raise problem(404, "finance_category_not_found", "Income Category was not found.")
             state["incomeCategory"] = [str(category.updated_at), category.name, category.status]
     token = sha256(json.dumps(state, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     if lock and hasattr(draft, "preview_token") and token != draft.preview_token:
-        raise _problem(
+        raise problem(
             409,
             "finance_settlement_preview_stale",
             "Repayment state changed. Refresh the preview and confirm again.",
         )
     if scope_invalid:
-        raise _problem(
+        raise problem(
             422,
             "validation_error",
             "Select outstanding eligible Obligations in this Participant and currency only.",
         )
     if isinstance(draft, SettlementDraftV3):
         if category is not None and category.status != "active":
-            raise _problem(409, "finance_category_archived", "Income Category is archived.")
+            raise problem(409, "finance_category_archived", "Income Category is archived.")
         if left != Decimal(draft.category_allocations[0].amount.amount):
-            raise _problem(
+            raise problem(
                 422, "validation_error", "Income classification must equal the actual surplus."
             )
     if left > 0 and not isinstance(draft, (SettlementDraftV2, SettlementDraftV3)):
-        raise _problem(
+        raise problem(
             422,
             "validation_error",
             "Cash exceeds eligible outstanding debt; "
@@ -301,13 +299,13 @@ async def preview_settlement(
         delta = subtract(Decimal(0), delta)
     preview = SettlementPreview(
         previewToken=token,
-        receivingBalance=_money(balance.current_balance, account.currency),
-        receivingBalanceAfter=_money(
+        receivingBalance=money_response(balance.current_balance, account.currency),
+        receivingBalanceAfter=money_response(
             subtract(balance.current_balance, subtract(Decimal(0), delta)), account.currency
         ),
-        amount=_money(Decimal(draft.amount.amount), account.currency),
-        outstandingBefore=_money(total, account.currency),
-        outstandingAfter=_money(
+        amount=money_response(Decimal(draft.amount.amount), account.currency),
+        outstandingBefore=money_response(total, account.currency),
+        outstandingAfter=money_response(
             subtract(total, subtract(Decimal(draft.amount.amount), left)), account.currency
         ),
         allocations=allocations,
@@ -335,23 +333,25 @@ async def preview_settlement(
                         obligationId=row.id,
                         advanceId=row.advance_id,
                         sourceDate=row.source_date,
-                        forgiven=_money(forgiven, account.currency),
-                        remainingAfter=_money(subtract(remaining, forgiven), account.currency),
+                        forgiven=money_response(forgiven, account.currency),
+                        remainingAfter=money_response(
+                            subtract(remaining, forgiven), account.currency
+                        ),
                     )
                 )
                 forgiveness_left = subtract(forgiveness_left, forgiven)
         if forgiveness_left > 0:
-            raise _problem(
+            raise problem(
                 422, "validation_error", "Forgiveness exceeds selected capacity after cash."
             )
-        amount = _money(Decimal(draft.forgiveness_amount.amount), account.currency)
+        amount = money_response(Decimal(draft.forgiveness_amount.amount), account.currency)
         return CombinedSettlementPreview(
             selected_allocation_order=[row.id for row in eligible],
             **preview.model_dump(by_alias=True, exclude={"allocations", "outstanding_after"}),
             allocations=combined_allocations,
             forgivenessAmount=amount,
             expense=amount,
-            outstandingAfter=_money(
+            outstandingAfter=money_response(
                 subtract(Decimal(preview.outstanding_after.amount), Decimal(amount.amount)),
                 account.currency,
             ),
@@ -359,17 +359,17 @@ async def preview_settlement(
     if isinstance(draft, SettlementDraftV3):
         return IncomeSettlementPreview(
             **preview.model_dump(by_alias=True),
-            acceptedSurplus=_money(left, account.currency),
+            acceptedSurplus=money_response(left, account.currency),
             categoryAllocations=draft.category_allocations,
-            availableCreditBefore=_money(credit, account.currency),
-            availableCreditAfter=_money(credit, account.currency),
+            availableCreditBefore=money_response(credit, account.currency),
+            availableCreditAfter=money_response(credit, account.currency),
         )
     if isinstance(draft, SettlementDraftV2):
         return CreditSettlementPreview(
             **preview.model_dump(by_alias=True),
-            retainedCredit=_money(left, account.currency),
-            availableCreditBefore=_money(credit, account.currency),
-            availableCreditAfter=_money(
+            retainedCredit=money_response(left, account.currency),
+            availableCreditBefore=money_response(credit, account.currency),
+            availableCreditAfter=money_response(
                 subtract(credit, subtract(Decimal(0), left)), account.currency
             ),
         )
@@ -492,7 +492,7 @@ def _effective_remaining_after(
     allocation: FinanceSettlementAllocation, remaining: Decimal, currency: str
 ) -> MoneyResponse | None:
     if remaining != allocation.remaining_after or not (allocation.cash_paid or allocation.forgiven):
-        return _money(remaining, currency)
+        return money_response(remaining, currency)
     return None
 
 
@@ -506,7 +506,7 @@ async def inspect_settlement(
         )
     )
     if settlement is None:
-        raise _problem(404, "finance_settlement_not_found", "Settlement was not found.")
+        raise problem(404, "finance_settlement_not_found", "Settlement was not found.")
     if settlement.action_kind == "creditReturn":
         return await inspect_credit_return(session, settlement)
     if settlement.action_kind == "creditApplication":
@@ -636,7 +636,7 @@ async def inspect_settlement(
         (a.forgiven, a.effective_forgiven) for a, *_ in rows if a.kind == "forgiveness"
     )
     effective_forgiveness = (
-        _money(restated_forgiveness, settlement.currency)
+        money_response(restated_forgiveness, settlement.currency)
         if restated_forgiveness is not None
         else None
     )
@@ -661,12 +661,16 @@ async def inspect_settlement(
                         obligationId=obligation.id,
                         advanceId=advance.id,
                         sourceDate=advance.transaction_date,
-                        remainingAfter=_money(allocation.remaining_after, settlement.currency),
+                        remainingAfter=money_response(
+                            allocation.remaining_after, settlement.currency
+                        ),
                         effectiveRemainingAfter=_effective_remaining_after(
                             allocation, remaining, settlement.currency
                         ),
-                        forgiven=_money(allocation.forgiven, settlement.currency),
-                        effectiveForgiven=_money(allocation.effective_forgiven, settlement.currency)
+                        forgiven=money_response(allocation.forgiven, settlement.currency),
+                        effectiveForgiven=money_response(
+                            allocation.effective_forgiven, settlement.currency
+                        )
                         if allocation.effective_forgiven is not None
                         else None,
                     )
@@ -680,14 +684,16 @@ async def inspect_settlement(
                         obligationId=obligation.id,
                         advanceId=advance.id,
                         sourceDate=advance.transaction_date,
-                        remainingAfter=_money(allocation.remaining_after, settlement.currency),
+                        remainingAfter=money_response(
+                            allocation.remaining_after, settlement.currency
+                        ),
                         effectiveRemainingAfter=_effective_remaining_after(
                             allocation,
                             subtract(remaining, forgiven_here.copy_negate()),
                             settlement.currency,
                         ),
-                        cashPaid=_money(allocation.cash_paid, settlement.currency),
-                        effectiveCashPaid=_money(
+                        cashPaid=money_response(allocation.cash_paid, settlement.currency),
+                        effectiveCashPaid=money_response(
                             allocation.effective_cash_paid, settlement.currency
                         )
                         if allocation.effective_cash_paid is not None
@@ -706,7 +712,7 @@ async def inspect_settlement(
         return CombinedSettlementResponse(
             id=settlement.id,
             cancelled=True if settlement.cancelled else None,
-            effectiveAmount=_money(Decimal(0), settlement.currency)
+            effectiveAmount=money_response(Decimal(0), settlement.currency)
             if settlement.cancelled
             else None,
             ledgerId=ledger_id,
@@ -715,9 +721,9 @@ async def inspect_settlement(
             receivingAccountId=settlement.receiving_account_id,
             transactionDate=settlement.transaction_date,
             originalTransactionDate=settlement.original_transaction_date,
-            amount=_money(settlement.amount, settlement.currency),
-            forgivenessAmount=_money(forgiven, settlement.currency),
-            effectiveCashAmount=_money(
+            amount=money_response(settlement.amount, settlement.currency),
+            forgivenessAmount=money_response(forgiven, settlement.currency),
+            effectiveCashAmount=money_response(
                 Decimal(0)
                 if settlement.cancelled
                 else settlement.effective_cash_amount or Decimal(0),
@@ -726,7 +732,7 @@ async def inspect_settlement(
             if settlement.cancelled or settlement.effective_cash_amount is not None
             else None,
             effectiveForgivenessAmount=effective_forgiveness,
-            acceptedSurplus=_money(income.amount, settlement.currency) if income else None,
+            acceptedSurplus=money_response(income.amount, settlement.currency) if income else None,
             incomeTransactionId=income.transaction_id if income else None,
             reason=settlement.reason,
             note=settlement.note,
@@ -742,7 +748,7 @@ async def inspect_settlement(
         return ForgivenessResponse(
             id=settlement.id,
             cancelled=True if settlement.cancelled else None,
-            effectiveAmount=_money(Decimal(0), settlement.currency)
+            effectiveAmount=money_response(Decimal(0), settlement.currency)
             if settlement.cancelled
             else None,
             ledgerId=ledger_id,
@@ -750,7 +756,7 @@ async def inspect_settlement(
             originalParticipantId=settlement.original_participant_id,
             transactionDate=settlement.transaction_date,
             originalTransactionDate=settlement.original_transaction_date,
-            amount=_money(settlement.amount, settlement.currency),
+            amount=money_response(settlement.amount, settlement.currency),
             effectiveForgivenessAmount=effective_forgiveness,
             reason=settlement.reason,
             note=settlement.note,
@@ -764,11 +770,13 @@ async def inspect_settlement(
                     obligationId=obligation.id,
                     advanceId=advance.id,
                     sourceDate=advance.transaction_date,
-                    forgiven=_money(allocation.forgiven, settlement.currency),
-                    effectiveForgiven=_money(allocation.effective_forgiven, settlement.currency)
+                    forgiven=money_response(allocation.forgiven, settlement.currency),
+                    effectiveForgiven=money_response(
+                        allocation.effective_forgiven, settlement.currency
+                    )
                     if allocation.effective_forgiven is not None
                     else None,
-                    remainingAfter=_money(allocation.remaining_after, settlement.currency),
+                    remainingAfter=money_response(allocation.remaining_after, settlement.currency),
                     effectiveRemainingAfter=_effective_remaining_after(
                         allocation, remaining, settlement.currency
                     )
@@ -782,14 +790,16 @@ async def inspect_settlement(
     result = SettlementResponse(
         id=settlement.id,
         cancelled=True if settlement.cancelled else None,
-        effectiveAmount=_money(Decimal(0), settlement.currency) if settlement.cancelled else None,
+        effectiveAmount=money_response(Decimal(0), settlement.currency)
+        if settlement.cancelled
+        else None,
         ledgerId=ledger_id,
         participantId=settlement.participant_id,
         originalParticipantId=settlement.original_participant_id,
         receivingAccountId=settlement.receiving_account_id,
         transactionDate=settlement.transaction_date,
         originalTransactionDate=settlement.original_transaction_date,
-        amount=_money(settlement.amount, settlement.currency),
+        amount=money_response(settlement.amount, settlement.currency),
         note=settlement.note,
         confirmedAt=settlement.confirmed_at,
         confirmationOrder=settlement.confirmation_order,
@@ -800,20 +810,22 @@ async def inspect_settlement(
                 obligationId=obligation.id,
                 advanceId=advance.id,
                 sourceDate=advance.transaction_date,
-                cashPaid=_money(
+                cashPaid=money_response(
                     allocation.effective_cash_paid
                     if allocation.effective_cash_paid is not None
                     else allocation.cash_paid,
                     settlement.currency,
                 ),
-                originalCashPaid=_money(allocation.cash_paid, settlement.currency)
+                originalCashPaid=money_response(allocation.cash_paid, settlement.currency)
                 if allocation.effective_cash_paid is not None
                 and allocation.effective_cash_paid != allocation.cash_paid
                 else None,
-                originalRemainingAfter=_money(allocation.remaining_after, settlement.currency)
+                originalRemainingAfter=money_response(
+                    allocation.remaining_after, settlement.currency
+                )
                 if retain_original and remaining != allocation.remaining_after
                 else None,
-                remainingAfter=_money(
+                remainingAfter=money_response(
                     remaining
                     if remaining is not None
                     else subtract(
@@ -848,7 +860,7 @@ async def inspect_settlement(
                 **result.model_dump(by_alias=True),
                 "transactionIds": [*result.transaction_ids, income.transaction_id],
             },
-            acceptedSurplus=_money(income.amount, settlement.currency),
+            acceptedSurplus=money_response(income.amount, settlement.currency),
             incomeTransactionId=income.transaction_id,
             creditOrigin=credit_origin,
         )
@@ -886,7 +898,7 @@ async def _link_receipt_credit(
     )
     return next(
         row
-        for row in await _credit_origins(session, settlement.ledger_id, settlement.participant_id)
+        for row in await credit_origins(session, settlement.ledger_id, settlement.participant_id)
         if row.settlement_id == settlement.id
     )
 
@@ -947,7 +959,7 @@ def _settlement_history_summary(
         kind = "creditApplication"
         if effective_total is not None:
             amount = effective_total
-            original_credit_applied = _money(source.amount, source.currency)
+            original_credit_applied = money_response(source.amount, source.currency)
     elif source.action_kind == "creditReturn":
         kind = "creditReturn"
     elif source.reason is None:
@@ -960,7 +972,7 @@ def _settlement_history_summary(
         kind = "combined"
         if source.effective_cash_amount is not None:
             amount = source.effective_cash_amount
-        forgiveness_amount = _money(
+        forgiveness_amount = money_response(
             recorded_total if effective_total is None else effective_total, source.currency
         )
     return SettlementHistorySummary(
@@ -971,7 +983,7 @@ def _settlement_history_summary(
         transactionDate=source.transaction_date,
         confirmationOrder=source.confirmation_order,
         cancelled=source.cancelled,
-        amount=_money(Decimal(0) if source.cancelled else amount, source.currency),
+        amount=money_response(Decimal(0) if source.cancelled else amount, source.currency),
         originalCreditApplied=original_credit_applied,
         forgivenessAmount=forgiveness_amount,
     )
@@ -1040,7 +1052,7 @@ async def list_participant_credits(
     await list_participant_obligations(
         session, owner_id=owner_id, ledger_id=ledger_id, participant_id=participant_id
     )
-    return await _credit_origins(session, ledger_id, participant_id)
+    return await credit_origins(session, ledger_id, participant_id)
 
 
 async def participant_positions(
@@ -1049,7 +1061,7 @@ async def participant_positions(
     obligations = await list_participant_obligations(
         session, owner_id=owner_id, ledger_id=ledger_id, participant_id=participant_id
     )
-    origins = await _credit_origins(session, ledger_id, participant_id)
+    origins = await credit_origins(session, ledger_id, participant_id)
     debt: dict[str, Decimal] = {}
     credits: dict[str, Decimal] = {}
     for obligation in obligations:
@@ -1067,9 +1079,9 @@ async def participant_positions(
     return [
         ParticipantPositionResponse(
             currency=currency,
-            outstandingReceivables=_money(debt.get(currency, Decimal(0)), currency),
-            availableCredits=_money(credits.get(currency, Decimal(0)), currency),
-            netExposure=_money(
+            outstandingReceivables=money_response(debt.get(currency, Decimal(0)), currency),
+            availableCredits=money_response(credits.get(currency, Decimal(0)), currency),
+            netExposure=money_response(
                 subtract(debt.get(currency, Decimal(0)), credits.get(currency, Decimal(0))),
                 currency,
             ),

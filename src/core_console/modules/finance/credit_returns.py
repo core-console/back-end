@@ -10,18 +10,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_console.modules.finance.advance_correction_schemas import CorrectionCreditReturn
 from core_console.modules.finance.advance_protection import require_unmanaged_accounts
-from core_console.modules.finance.advances import _money, _problem, require_advance_ledger
 from core_console.modules.finance.credit_return_models import FinanceCreditReturnFragment
-from core_console.modules.finance.credits import _credit_origins
+from core_console.modules.finance.credits import credit_origins
+from core_console.modules.finance.errors import problem
 from core_console.modules.finance.models import (
     FinanceAccountMovement,
     FinanceParticipant,
     FinanceTransaction,
 )
 from core_console.modules.finance.money import subtract_money_amounts_exact as subtract
+from core_console.modules.finance.projections import money_response
 from core_console.modules.finance.queries import (
     get_finance_account_balance,
     get_finance_account_for_update,
+    require_advance_ledger,
 )
 from core_console.modules.finance.settlement_models import FinanceCreditOrigin, FinanceSettlement
 from core_console.modules.finance.settlement_schemas import (
@@ -60,8 +62,8 @@ async def credit_returns_by_origin(
                 transactionId=link.transaction_id,
                 transactionDate=returned.transaction_date,
                 payingAccountId=returned.paying_account_id,
-                returnAmount=_money(returned.amount, returned.currency),
-                originAmount=_money(link.amount, returned.currency),
+                returnAmount=money_response(returned.amount, returned.currency),
+                originAmount=money_response(link.amount, returned.currency),
             )
         )
     return result
@@ -77,7 +79,7 @@ async def preview_credit_return(
 ) -> CreditReturnPreview:
     await require_advance_ledger(session, owner_id, ledger_id)
     if lock:
-        origins = await _credit_origins(session, ledger_id, draft.participant_id)
+        origins = await credit_origins(session, ledger_id, draft.participant_id)
         ids = {draft.paying_account_id} | {
             o.liability_account_id for o in origins if o.amount.currency == draft.amount.currency
         }
@@ -89,7 +91,7 @@ async def preview_credit_return(
         session, ledger_id=ledger_id, account_id=draft.paying_account_id
     )
     if balance is None:
-        raise _problem(404, "finance_account_not_found", "Paying Account was not found.")
+        raise problem(404, "finance_account_not_found", "Paying Account was not found.")
     await require_unmanaged_accounts(session, [draft.paying_account_id])
     query = (
         select(FinanceParticipant)
@@ -100,11 +102,11 @@ async def preview_credit_return(
     )
     participant = await session.scalar(query.with_for_update() if lock else query)
     if participant is None:
-        raise _problem(404, "finance_participant_not_found", "Participant was not found.")
+        raise problem(404, "finance_participant_not_found", "Participant was not found.")
     account = balance.account
     origins = [
         o
-        for o in await _credit_origins(session, ledger_id, draft.participant_id)
+        for o in await credit_origins(session, ledger_id, draft.participant_id)
         if o.amount.currency == draft.amount.currency
     ]
     state = {
@@ -124,17 +126,17 @@ async def preview_credit_return(
     }
     token = sha256(json.dumps(state, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     if lock and isinstance(draft, CreditReturnCommandV8) and draft.preview_token != token:
-        raise _problem(
+        raise problem(
             409,
             "finance_settlement_preview_stale",
             "Account or credit state changed. Refresh the preview and confirm again.",
         )
     if account.status != "active":
-        raise _problem(409, "finance_account_archived", "Paying Account is archived.")
+        raise problem(409, "finance_account_archived", "Paying Account is archived.")
     if account.currency != draft.amount.currency:
-        raise _problem(422, "validation_error", "Return and paying Account must use one currency.")
+        raise problem(422, "validation_error", "Return and paying Account must use one currency.")
     if draft.transaction_date < account.tracking_start_date:
-        raise _problem(
+        raise problem(
             422, "validation_error", "Return predates the paying Account Tracking Start Date."
         )
     currency = draft.amount.currency
@@ -143,7 +145,7 @@ async def preview_credit_return(
         credit = subtract(credit, subtract(Decimal(0), Decimal(origin.available.amount)))
     amount = Decimal(draft.amount.amount)
     if amount > credit:
-        raise _problem(422, "validation_error", "Return exceeds available credit.")
+        raise problem(422, "validation_error", "Return exceeds available credit.")
     consumed: list[CreditConsumptionResponse] = []
     left = amount
     for origin in origins:
@@ -151,7 +153,7 @@ async def preview_credit_return(
         if used <= 0:
             continue
         if draft.transaction_date < origin.transaction_date:
-            raise _problem(
+            raise problem(
                 422,
                 "validation_error",
                 "Return predates a consumed credit Account's tracking start date.",
@@ -163,20 +165,22 @@ async def preview_credit_return(
                 liabilityAccountId=origin.liability_account_id,
                 originDate=origin.transaction_date,
                 originConfirmationOrder=origin.confirmation_order,
-                amount=_money(used, currency),
+                amount=money_response(used, currency),
                 availableBefore=origin.available,
-                availableAfter=_money(subtract(Decimal(origin.available.amount), used), currency),
+                availableAfter=money_response(
+                    subtract(Decimal(origin.available.amount), used), currency
+                ),
             )
         )
         left = subtract(left, used)
     delta = amount if account.nature == "asset" else subtract(Decimal(0), amount)
     return CreditReturnPreview(
         previewToken=token,
-        amount=_money(amount, currency),
-        payingBalance=_money(balance.current_balance, currency),
-        payingBalanceAfter=_money(subtract(balance.current_balance, delta), currency),
-        availableCreditBefore=_money(credit, currency),
-        availableCreditAfter=_money(subtract(credit, amount), currency),
+        amount=money_response(amount, currency),
+        payingBalance=money_response(balance.current_balance, currency),
+        payingBalanceAfter=money_response(subtract(balance.current_balance, delta), currency),
+        availableCreditBefore=money_response(credit, currency),
+        availableCreditAfter=money_response(subtract(credit, amount), currency),
         origins=consumed,
     )
 
@@ -280,12 +284,12 @@ async def inspect_credit_return(
     return CreditReturnResponse(
         id=settlement.id,
         cancelled=True if settlement.cancelled else None,
-        effectiveAmount=_money(Decimal(0), currency) if settlement.cancelled else None,
+        effectiveAmount=money_response(Decimal(0), currency) if settlement.cancelled else None,
         ledgerId=settlement.ledger_id,
         participantId=settlement.participant_id,
         payingAccountId=settlement.paying_account_id,
         transactionDate=settlement.transaction_date,
-        amount=_money(settlement.amount, currency),
+        amount=money_response(settlement.amount, currency),
         note=settlement.note,
         confirmedAt=settlement.confirmed_at,
         confirmationOrder=settlement.confirmation_order,
@@ -297,10 +301,12 @@ async def inspect_credit_return(
                 liabilityAccountId=origin.liability_account_id,
                 originDate=receipt.transaction_date,
                 originConfirmationOrder=receipt.confirmation_order,
-                amount=_money(fragment.amount, currency),
-                effectiveAmount=_money(Decimal(0), currency) if settlement.cancelled else None,
-                availableBefore=_money(fragment.origin_available_before, currency),
-                availableAfter=_money(
+                amount=money_response(fragment.amount, currency),
+                effectiveAmount=money_response(Decimal(0), currency)
+                if settlement.cancelled
+                else None,
+                availableBefore=money_response(fragment.origin_available_before, currency),
+                availableAfter=money_response(
                     subtract(fragment.origin_available_before, fragment.amount), currency
                 ),
             )

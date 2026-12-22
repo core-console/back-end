@@ -107,7 +107,7 @@ class FinanceObligation(Base):
 
 
 class FinanceAdvanceTransaction(Base):
-    """Every T03 Expense/transfer is protected as part of its source Advance."""
+    """Every Expense or transfer is protected as part of its source Advance."""
 
     __tablename__ = "finance_advance_transactions"
     __table_args__ = (

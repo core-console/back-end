@@ -9,16 +9,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_console.modules.finance.advance_models import FinanceAdvance, FinanceObligation
-from core_console.modules.finance.advances import (
-    _money,
-    _problem,
-    list_participant_obligations,
-    require_advance_ledger,
-)
+from core_console.modules.finance.advances import list_participant_obligations
 from core_console.modules.finance.credit_application_models import (
     FinanceCreditApplicationAllocation,
 )
-from core_console.modules.finance.credits import _credit_origins
+from core_console.modules.finance.credits import credit_origins
+from core_console.modules.finance.errors import problem
 from core_console.modules.finance.models import (
     FinanceAccountMovement,
     FinanceParticipant,
@@ -26,7 +22,11 @@ from core_console.modules.finance.models import (
 )
 from core_console.modules.finance.money import allocation_amount_totals
 from core_console.modules.finance.money import subtract_money_amounts_exact as subtract
-from core_console.modules.finance.queries import get_finance_account_for_update
+from core_console.modules.finance.projections import money_response
+from core_console.modules.finance.queries import (
+    get_finance_account_for_update,
+    require_advance_ledger,
+)
 from core_console.modules.finance.settlement_models import FinanceCreditOrigin, FinanceSettlement
 from core_console.modules.finance.settlement_schemas import (
     CreditApplicationAllocationResponse,
@@ -57,7 +57,7 @@ async def preview_credit_application(
                 )
             )
         ).all()
-        origins = await _credit_origins(session, ledger_id, draft.participant_id)
+        origins = await credit_origins(session, ledger_id, draft.participant_id)
         ids = set(receivables) | {
             o.liability_account_id for o in origins if o.amount.currency == draft.amount.currency
         }
@@ -75,7 +75,7 @@ async def preview_credit_application(
     )
     participant = await session.scalar(query.with_for_update() if lock else query)
     if participant is None:
-        raise _problem(404, "finance_participant_not_found", "Participant was not found.")
+        raise problem(404, "finance_participant_not_found", "Participant was not found.")
     obligations = await list_participant_obligations(
         session,
         owner_id=owner_id,
@@ -85,7 +85,7 @@ async def preview_credit_application(
     rows = [o for o in obligations if o.id in draft.selected_obligation_ids]
     origins = [
         o
-        for o in await _credit_origins(session, ledger_id, draft.participant_id)
+        for o in await credit_origins(session, ledger_id, draft.participant_id)
         if o.amount.currency == draft.amount.currency
     ]
     state = {
@@ -97,7 +97,7 @@ async def preview_credit_application(
     }
     token = sha256(json.dumps(state, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     if lock and isinstance(draft, CreditApplicationCommandV7) and draft.preview_token != token:
-        raise _problem(
+        raise problem(
             409,
             "finance_settlement_preview_stale",
             "Debt or credit state changed. Refresh the preview and confirm again.",
@@ -109,7 +109,7 @@ async def preview_credit_application(
         or Decimal(o.remaining.amount) <= 0
         for o in rows
     ):
-        raise _problem(
+        raise problem(
             422,
             "validation_error",
             "Select outstanding eligible Obligations in this Participant and currency only.",
@@ -122,7 +122,7 @@ async def preview_credit_application(
         credit = subtract(credit, subtract(Decimal(0), Decimal(credit_origin.available.amount)))
     amount = Decimal(draft.amount.amount)
     if amount > debt or amount > credit:
-        raise _problem(
+        raise problem(
             422, "validation_error", "Application exceeds selected debt or available credit."
         )
     allocations: list[CreditApplicationAllocationResponse] = []
@@ -134,7 +134,7 @@ async def preview_credit_application(
         if used <= 0:
             continue
         if origin.transaction_date > draft.transaction_date:
-            raise _problem(
+            raise problem(
                 422,
                 "validation_error",
                 "Application date precedes a consumed credit Account's tracking start date.",
@@ -152,8 +152,8 @@ async def preview_credit_application(
                     advanceId=o.advance_id,
                     sourceDate=o.source_date,
                     originSettlementId=origin.settlement_id,
-                    creditApplied=_money(applied, currency),
-                    remainingAfter=_money(target_left[o.id], currency),
+                    creditApplied=money_response(applied, currency),
+                    remainingAfter=money_response(target_left[o.id], currency),
                 )
             )
             origin_left = subtract(origin_left, applied)
@@ -164,19 +164,21 @@ async def preview_credit_application(
                 liabilityAccountId=origin.liability_account_id,
                 originDate=origin.transaction_date,
                 originConfirmationOrder=origin.confirmation_order,
-                amount=_money(used, currency),
+                amount=money_response(used, currency),
                 availableBefore=origin.available,
-                availableAfter=_money(subtract(Decimal(origin.available.amount), used), currency),
+                availableAfter=money_response(
+                    subtract(Decimal(origin.available.amount), used), currency
+                ),
             )
         )
         left = subtract(left, used)
     return CreditApplicationPreview(
         previewToken=token,
-        amount=_money(amount, currency),
-        availableCreditBefore=_money(credit, currency),
-        availableCreditAfter=_money(subtract(credit, amount), currency),
-        outstandingBefore=_money(debt, currency),
-        outstandingAfter=_money(subtract(debt, amount), currency),
+        amount=money_response(amount, currency),
+        availableCreditBefore=money_response(credit, currency),
+        availableCreditAfter=money_response(subtract(credit, amount), currency),
+        outstandingBefore=money_response(debt, currency),
+        outstandingAfter=money_response(subtract(debt, amount), currency),
         allocations=allocations,
         origins=consumed,
     )
@@ -306,13 +308,13 @@ async def inspect_credit_application(
                 advanceId=advance.id,
                 sourceDate=advance.transaction_date,
                 originSettlementId=origin.settlement_id,
-                creditApplied=_money(allocation.amount, currency),
+                creditApplied=money_response(allocation.amount, currency),
                 effectiveCreditApplied=(
-                    _money(allocation.effective_amount, currency)
+                    money_response(allocation.effective_amount, currency)
                     if allocation.effective_amount is not None
                     else None
                 ),
-                remainingAfter=_money(allocation.remaining_after, currency),
+                remainingAfter=money_response(allocation.remaining_after, currency),
             )
         )
         if origin.settlement_id not in origins:
@@ -322,16 +324,16 @@ async def inspect_credit_application(
                 liabilityAccountId=origin.liability_account_id,
                 originDate=receipt.transaction_date,
                 originConfirmationOrder=receipt.confirmation_order,
-                amount=_money(Decimal(0), currency),
-                availableBefore=_money(allocation.origin_available_before, currency),
-                availableAfter=_money(Decimal(0), currency),
+                amount=money_response(Decimal(0), currency),
+                availableBefore=money_response(allocation.origin_available_before, currency),
+                availableAfter=money_response(Decimal(0), currency),
             )
         consumption = origins[origin.settlement_id]
-        consumption.amount = _money(
+        consumption.amount = money_response(
             subtract(Decimal(consumption.amount.amount), subtract(Decimal(0), allocation.amount)),
             currency,
         )
-        consumption.available_after = _money(
+        consumption.available_after = money_response(
             subtract(allocation.origin_available_before, allocation.amount), currency
         )
     _, effective_amount = allocation_amount_totals(
@@ -342,14 +344,14 @@ async def inspect_credit_application(
     return CreditApplicationResponse(
         id=settlement.id,
         cancelled=True if settlement.cancelled else None,
-        effectiveAmount=_money(effective_amount, currency)
+        effectiveAmount=money_response(effective_amount, currency)
         if effective_amount is not None
         else None,
         ledgerId=settlement.ledger_id,
         participantId=settlement.participant_id,
         selectedObligationIds=settlement.selected_obligation_ids or [],
         transactionDate=settlement.transaction_date,
-        amount=_money(settlement.amount, currency),
+        amount=money_response(settlement.amount, currency),
         note=settlement.note,
         confirmedAt=settlement.confirmed_at,
         confirmationOrder=settlement.confirmation_order,

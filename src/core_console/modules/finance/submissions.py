@@ -106,6 +106,7 @@ from core_console.modules.finance.submission_schemas import (
     TransactionCommandValidationRejection,
     TransactionValidationProblem,
 )
+from core_console.modules.finance.workflow import finance_problem_for
 from core_console.modules.users.models import User
 from core_console.problems import ApplicationProblem
 
@@ -820,9 +821,7 @@ async def _submit_create(
     ) as exc:
         if operation not in ("createFinanceTransaction", "createBalanceAdjustment"):
             raise
-        from core_console.modules.finance.api import _finance_problem_for
-
-        problem = _finance_problem_for(exc)
+        problem = finance_problem_for(exc)
         # begin_nested has rolled back tentative movements/allocations first.
         row.terminal_outcome = {
             "kind": "rejected",
