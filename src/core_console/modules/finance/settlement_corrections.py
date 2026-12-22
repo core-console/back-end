@@ -2227,21 +2227,14 @@ def _stale_receipt() -> ApplicationProblem:
     )
 
 
-async def execute_create_settlement_correction(
+async def _record_settlement_correction(
     session: AsyncSession,
     *,
     owner_id: UUID,
     ledger_id: UUID,
-    command: SettlementCorrectionCommandV1
-    | SettlementAccountCorrectionCommandV4
-    | SettlementDateCorrectionCommandV5,
-) -> UUID:
-    plan = await preview_settlement_correction(
-        session, owner_id=owner_id, ledger_id=ledger_id, draft=command, lock=True
-    )
-    if plan.preview_token != command.preview_token:
-        raise _stale_receipt()
-    source = await _source(session, ledger_id, command.settlement_id)
+    source: FinanceSettlement,
+    plan: SettlementCorrectionPreview,
+) -> FinanceSettlementCorrection:
     record = FinanceSettlementCorrection(
         ledger_id=ledger_id,
         settlement_id=source.id,
@@ -2251,34 +2244,49 @@ async def execute_create_settlement_correction(
     )
     session.add(record)
     await session.flush()
-    if isinstance(command, SettlementAccountCorrectionCommandV4):
-        assert plan.receiving_account_change is not None
-        for effect in plan.financial_effects_after:
-            for movement in effect.movements:
-                if movement.account_id == command.corrected_receiving_account_id:
-                    await session.execute(
-                        update(FinanceAccountMovement)
-                        .where(
-                            FinanceAccountMovement.transaction_id == effect.transaction_id,
-                            FinanceAccountMovement.account_id == source.receiving_account_id,
-                        )
-                        .values(
-                            account_id=movement.account_id, amount=Decimal(movement.amount.amount)
-                        )
+    return record
+
+
+async def _apply_receiving_account_change(
+    session: AsyncSession,
+    *,
+    ledger_id: UUID,
+    source: FinanceSettlement,
+    command: SettlementAccountCorrectionCommandV4,
+    plan: SettlementCorrectionPreview,
+) -> None:
+    assert plan.receiving_account_change is not None
+    for effect in plan.financial_effects_after:
+        for movement in effect.movements:
+            if movement.account_id == command.corrected_receiving_account_id:
+                await session.execute(
+                    update(FinanceAccountMovement)
+                    .where(
+                        FinanceAccountMovement.transaction_id == effect.transaction_id,
+                        FinanceAccountMovement.account_id == source.receiving_account_id,
                     )
-        source.receiving_account_id = command.corrected_receiving_account_id
-        await session.flush()
-        if await _effects(session, source) != plan.financial_effects_after:
-            raise RuntimeError("Receiving Account restatement did not match the confirmed plan")
-        for account_effect in plan.account_effects:
-            balance = await get_finance_account_balance(
-                session, ledger_id=ledger_id, account_id=account_effect.account_id
-            )
-            if balance is None or balance.current_balance != Decimal(
-                account_effect.balance_after.amount
-            ):
-                raise RuntimeError("Receipt Correction Account effects did not match the plan")
-        return record.id
+                    .values(account_id=movement.account_id, amount=Decimal(movement.amount.amount))
+                )
+    source.receiving_account_id = command.corrected_receiving_account_id
+    await session.flush()
+    if await _effects(session, source) != plan.financial_effects_after:
+        raise RuntimeError("Receiving Account restatement did not match the confirmed plan")
+    for account_effect in plan.account_effects:
+        balance = await get_finance_account_balance(
+            session, ledger_id=ledger_id, account_id=account_effect.account_id
+        )
+        if balance is None or balance.current_balance != Decimal(
+            account_effect.balance_after.amount
+        ):
+            raise RuntimeError("Receipt Correction Account effects did not match the plan")
+
+
+async def _apply_source_restatements(
+    session: AsyncSession,
+    *,
+    source: FinanceSettlement,
+    plan: SettlementCorrectionPreview,
+) -> None:
     if plan.corrected_transaction_date is not None:
         source.original_transaction_date = plan.original_transaction_date
         source.transaction_date = plan.corrected_transaction_date
@@ -2298,9 +2306,23 @@ async def execute_create_settlement_correction(
     if plan.corrected_participant_id:
         source.original_participant_id = source.original_participant_id or source.participant_id
         source.participant_id = plan.corrected_participant_id
+
+
+async def _restate_allocation_rows(
+    session: AsyncSession,
+    *,
+    ledger_id: UUID,
+    source: FinanceSettlement,
+    plan: SettlementCorrectionPreview,
+    record: FinanceSettlementCorrection,
+) -> tuple[
+    dict[int, FinanceSettlementAllocation],
+    list[FinanceSettlementAllocation],
+    list[UUID],
+]:
     rows = {a.position: a for a in await _allocations(session, source.id)}
-    removed_expenses = []
-    new_allocations = []
+    removed_expenses: list[UUID] = []
+    new_allocations: list[FinanceSettlementAllocation] = []
     remaining = {o.id: o.remaining.amount for o in plan.obligations_after}
     for a in plan.after.allocations:
         row = rows.get(a.position)
@@ -2339,6 +2361,17 @@ async def execute_create_settlement_correction(
                 if a.expense_transaction_id is None:
                     row.transaction_id = None
                     row.effective_forgiven = effective
+    return rows, new_allocations, removed_expenses
+
+
+def _apply_source_amount(
+    *,
+    source: FinanceSettlement,
+    command: SettlementCorrectionCommandV1
+    | SettlementAccountCorrectionCommandV4
+    | SettlementDateCorrectionCommandV5,
+    plan: SettlementCorrectionPreview,
+) -> None:
     if isinstance(command, SettlementCorrectionCommandV1) and not plan.corrected_participant_id:
         if source.reason is None:
             source.amount = Decimal(command.amount.amount)
@@ -2347,8 +2380,17 @@ async def execute_create_settlement_correction(
             or Decimal(command.amount.amount) != source.amount
         ):
             source.effective_cash_amount = Decimal(command.amount.amount)
+
+
+async def _apply_credit_origin_restatement(
+    session: AsyncSession,
+    *,
+    ledger_id: UUID,
+    source: FinanceSettlement,
+    plan: SettlementCorrectionPreview,
+) -> UUID | None:
     origin = await session.get(FinanceCreditOrigin, source.id)
-    new_credit_id = None
+    new_credit_id: UUID | None = None
     if origin:
         origin.effective_amount = Decimal(plan.after.retained_credit.amount)
     elif Decimal(plan.after.retained_credit.amount) > 0:
@@ -2369,6 +2411,12 @@ async def execute_create_settlement_correction(
             )
         )
         await session.flush()
+    return new_credit_id
+
+
+async def _apply_credit_application_restatements(
+    session: AsyncSession, *, plan: SettlementCorrectionPreview
+) -> None:
     if plan.credit_correction:
         for application in plan.credit_correction.applications:
             if application.restatement_transaction_id is not None:
@@ -2378,6 +2426,14 @@ async def execute_create_settlement_correction(
                 )
                 assert allocation is not None
                 allocation.effective_amount = Decimal(application.applied_after.amount)
+
+
+async def _remove_superseded_income(
+    session: AsyncSession,
+    *,
+    source: FinanceSettlement,
+    plan: SettlementCorrectionPreview,
+) -> FinanceSettlementIncome | None:
     old_income = await session.get(FinanceSettlementIncome, source.id)
     after_ids = {e.transaction_id for e in plan.financial_effects_after}
     if old_income and old_income.transaction_id not in after_ids:
@@ -2392,11 +2448,28 @@ async def execute_create_settlement_correction(
         )
         await session.execute(delete(FinanceTransaction).where(FinanceTransaction.id == id))
         old_income = None
+    return old_income
+
+
+async def _delete_removed_expenses(session: AsyncSession, removed_expenses: list[UUID]) -> None:
     if removed_expenses:
         await session.flush()
         await session.execute(
             delete(FinanceTransaction).where(FinanceTransaction.id.in_(removed_expenses))
         )
+
+
+async def _write_financial_effects(
+    session: AsyncSession,
+    *,
+    ledger_id: UUID,
+    source: FinanceSettlement,
+    plan: SettlementCorrectionPreview,
+    record: FinanceSettlementCorrection,
+    old_income: FinanceSettlementIncome | None,
+    new_credit_id: UUID | None,
+    new_allocations: list[FinanceSettlementAllocation],
+) -> None:
     before = {e.transaction_id: e for e in plan.financial_effects_before}
     for effect in plan.financial_effects_after:
         original = before.get(effect.transaction_id)
@@ -2489,6 +2562,15 @@ async def execute_create_settlement_correction(
                     correction_id=record.id,
                 )
             )
+
+
+async def _link_new_allocations(
+    session: AsyncSession,
+    *,
+    plan: SettlementCorrectionPreview,
+    rows: dict[int, FinanceSettlementAllocation],
+    new_allocations: list[FinanceSettlementAllocation],
+) -> None:
     rows.update({row.position: row for row in new_allocations})
     for a in plan.after.allocations:
         if a.forgiven is not None and a.expense_transaction_id is not None:
@@ -2498,6 +2580,15 @@ async def execute_create_settlement_correction(
                 row.effective_forgiven = Decimal(a.forgiven.amount)
     session.add_all(new_allocations)
     await session.flush()
+
+
+async def _verify_committed_correction(
+    session: AsyncSession,
+    *,
+    ledger_id: UUID,
+    source: FinanceSettlement,
+    plan: SettlementCorrectionPreview,
+) -> None:
     if (
         await _facts(session, source) != plan.after
         or await _effects(session, source) != plan.financial_effects_after
@@ -2516,6 +2607,54 @@ async def execute_create_settlement_correction(
                 account_effect.balance_after.amount
             ):
                 raise RuntimeError("Receipt Correction Account effects did not match the plan")
+
+
+async def execute_create_settlement_correction(
+    session: AsyncSession,
+    *,
+    owner_id: UUID,
+    ledger_id: UUID,
+    command: SettlementCorrectionCommandV1
+    | SettlementAccountCorrectionCommandV4
+    | SettlementDateCorrectionCommandV5,
+) -> UUID:
+    plan = await preview_settlement_correction(
+        session, owner_id=owner_id, ledger_id=ledger_id, draft=command, lock=True
+    )
+    if plan.preview_token != command.preview_token:
+        raise _stale_receipt()
+    source = await _source(session, ledger_id, command.settlement_id)
+    record = await _record_settlement_correction(
+        session, owner_id=owner_id, ledger_id=ledger_id, source=source, plan=plan
+    )
+    if isinstance(command, SettlementAccountCorrectionCommandV4):
+        await _apply_receiving_account_change(
+            session, ledger_id=ledger_id, source=source, command=command, plan=plan
+        )
+        return record.id
+    await _apply_source_restatements(session, source=source, plan=plan)
+    rows, new_allocations, removed_expenses = await _restate_allocation_rows(
+        session, ledger_id=ledger_id, source=source, plan=plan, record=record
+    )
+    _apply_source_amount(source=source, command=command, plan=plan)
+    new_credit_id = await _apply_credit_origin_restatement(
+        session, ledger_id=ledger_id, source=source, plan=plan
+    )
+    await _apply_credit_application_restatements(session, plan=plan)
+    old_income = await _remove_superseded_income(session, source=source, plan=plan)
+    await _delete_removed_expenses(session, removed_expenses)
+    await _write_financial_effects(
+        session,
+        ledger_id=ledger_id,
+        source=source,
+        plan=plan,
+        record=record,
+        old_income=old_income,
+        new_credit_id=new_credit_id,
+        new_allocations=new_allocations,
+    )
+    await _link_new_allocations(session, plan=plan, rows=rows, new_allocations=new_allocations)
+    await _verify_committed_correction(session, ledger_id=ledger_id, source=source, plan=plan)
     await inspect_settlement_correction(
         session, owner_id=owner_id, ledger_id=ledger_id, correction_id=record.id
     )
