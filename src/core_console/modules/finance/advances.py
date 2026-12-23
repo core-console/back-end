@@ -323,6 +323,8 @@ async def execute_create_advance(
 async def _resolution_totals(
     session: AsyncSession, obligation_ids: list[UUID]
 ) -> dict[UUID, tuple[Decimal, Decimal, Decimal]]:
+    if not obligation_ids:
+        return {}
     rows = await session.execute(
         select(
             FinanceSettlementAllocation.obligation_id,

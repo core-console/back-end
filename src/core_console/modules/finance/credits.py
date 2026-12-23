@@ -80,6 +80,8 @@ async def credit_origins(
             .execution_options(populate_existing=True)
         )
     ).all()
+    if not rows:
+        return []
     consumed = dict(
         (
             await session.execute(
