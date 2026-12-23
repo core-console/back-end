@@ -1109,7 +1109,7 @@ async def _record_credit(
 async def list_participant_credits(
     session: AsyncSession, *, owner_id: UUID, ledger_id: UUID, participant_id: UUID
 ) -> list[CreditOriginResponse]:
-    await list_participant_obligations(
+    await require_ledger_participant(
         session, owner_id=owner_id, ledger_id=ledger_id, participant_id=participant_id
     )
     return await credit_origins(session, ledger_id, participant_id)
