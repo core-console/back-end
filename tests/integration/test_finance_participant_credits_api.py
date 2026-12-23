@@ -82,9 +82,11 @@ def _finance_statements(statement_log: list[str]) -> list[str]:
     return [statement for statement in statement_log if "finance_" in statement]
 
 
-def _assert_credit_lookup_omits_obligations(statement_log: list[str]) -> None:
+def _assert_credit_lookup_omits_obligations(
+    statement_log: list[str], *, expect_origin_aggregates: bool = True
+) -> None:
     statements = _finance_statements(statement_log)
-    assert len(statements) == 5
+    assert len(statements) == (5 if expect_origin_aggregates else 3)
     assert all(statement.lstrip().startswith(("SELECT", "WITH")) for statement in statements)
     assert all("FOR UPDATE" not in statement for statement in statements)
     assert sum("FROM finance_ledgers" in statement for statement in statements) == 1
@@ -96,7 +98,7 @@ def _assert_credit_lookup_omits_obligations(statement_log: list[str]) -> None:
         "GROUP BY finance_credit_application_allocations.obligation_id" in statement
         for statement in statements
     )
-    # The three Credit origin statements remain, including applied and returned totals.
+    # The Credit origin source statement remains; empty results also drop the two aggregates.
     assert (
         sum(
             "FROM finance_credit_origins JOIN finance_settlements" in statement
@@ -104,20 +106,19 @@ def _assert_credit_lookup_omits_obligations(statement_log: list[str]) -> None:
         )
         == 1
     )
-    assert (
-        sum(
-            "GROUP BY finance_credit_application_allocations.origin_settlement_id" in statement
-            for statement in statements
+    assert sum(
+        "GROUP BY finance_credit_application_allocations.origin_settlement_id" in statement
+        for statement in statements
+    ) == (1 if expect_origin_aggregates else 0)
+    assert sum(
+        "GROUP BY finance_credit_return_fragments.origin_settlement_id" in statement
+        for statement in statements
+    ) == (1 if expect_origin_aggregates else 0)
+    if not expect_origin_aggregates:
+        assert not any(
+            "finance_credit_application_allocations" in statement for statement in statements
         )
-        == 1
-    )
-    assert (
-        sum(
-            "GROUP BY finance_credit_return_fragments.origin_settlement_id" in statement
-            for statement in statements
-        )
-        == 1
-    )
+        assert not any("finance_credit_return_fragments" in statement for statement in statements)
 
 
 def _money(amount: str, currency: str = "CNY") -> dict[str, str]:
@@ -358,11 +359,14 @@ async def _get_credits(
     *,
     base: str,
     participant_id: str,
+    expect_origin_aggregates: bool = True,
 ) -> Response:
     statement_log.clear()
     response = await client.get(f"{base}/participants/{participant_id}/credits")
     assert response.status_code == HTTPStatus.OK, response.text
-    _assert_credit_lookup_omits_obligations(statement_log)
+    _assert_credit_lookup_omits_obligations(
+        statement_log, expect_origin_aggregates=expect_origin_aggregates
+    )
     return response
 
 
@@ -387,7 +391,11 @@ async def test_empty_participant_credits_returns_empty_without_obligation_reads(
         participant_id = await _create_participant(client, base, "Empty")
 
         response = await _get_credits(
-            client, statement_log, base=base, participant_id=participant_id
+            client,
+            statement_log,
+            base=base,
+            participant_id=participant_id,
+            expect_origin_aggregates=False,
         )
 
     assert response.json() == []
@@ -432,7 +440,11 @@ async def test_obligations_only_participant_credits_returns_empty_without_obliga
         )
 
         response = await _get_credits(
-            client, statement_log, base=base, participant_id=participant_id
+            client,
+            statement_log,
+            base=base,
+            participant_id=participant_id,
+            expect_origin_aggregates=False,
         )
 
     assert response.json() == []
