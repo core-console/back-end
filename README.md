@@ -107,8 +107,8 @@ uv run --frozen python scripts/validate.py
 
 Most tests use HTTPX's in-process ASGI transport and need no network or PostgreSQL.
 `tests/integration/` uses real PostgreSQL only through `TEST_DATABASE_URL` (a dedicated test-marked
-database; it never falls back to `DATABASE_URL` and skips without a safe target). Optional browser
-regressions and protected validation: see [`docs/agents/harness.md`](docs/agents/harness.md).
+database; it never falls back to `DATABASE_URL` and skips without a safe target). Protected
+validation and the optional publication harness: see [`docs/agents/harness.md`](docs/agents/harness.md).
 
 ## Packaging and audits
 

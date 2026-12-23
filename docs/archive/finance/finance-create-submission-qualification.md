@@ -7,7 +7,10 @@ approved single-machine cutover and `#26` recorded that the single-machine
 deployment supersedes the multi-instance rehearsal. T21 acceptance is recorded in
 `core-console/back-end#49`. Production activation remains a separate decision.
 The historical statements below that T12/T13 evidence was still pending describe
-the qualification-time boundary, not current implementation status.
+the qualification-time boundary, not current implementation status. The browser
+qualification harness named below was later removed in the E2E cleanup; this
+document is retained as dated evidence and the [protocol](../../finance-create-submission-protocol.md)
+remains current authority.
 
 This index reconciles application evidence for backend issue #24 with the completed
 five-operation consumer. It neither changes the protocol nor opens the common
