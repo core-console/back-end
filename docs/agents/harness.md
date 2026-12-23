@@ -112,58 +112,6 @@ Remove-Item Env:CORE_CONSOLE_TEST_POSTGRES_RECOVERY
 The normal suite runs the contention and asynchronous revalidation probes while its own
 fixture holds the lease.
 
-## Stage a fresh Finance compatibility campaign
-
-Use `tests/browser/stage-finance-compatibility.mjs` with Node.js 24 for every
-fresh compatibility campaign. Pass the seed directory, a new output directory,
-and the exact producer and consumer commits for both the seed and the target.
-The seed must contain `acceptance.py`, `run.py`, `database.py`, and an unpatched
-`browser.mjs`. Each of the three pair-bound files must contain the seed's exact
-producer and consumer SHAs once. For the existing launcher, use a direct child
-of the backend's `.agent/` directory so the launcher resolves both repositories.
-The output directory must not already exist and its parent must exist.
-
-```powershell
-node tests/browser/stage-finance-compatibility.mjs $seed $fresh `
-  --from-producer $seedProducer --from-consumer $seedConsumer `
-  --producer $producer --consumer $consumer
-```
-
-The command rebinds the pair in `acceptance.py`, `run.py`, and `browser.mjs`,
-preserves the seed's database helper, and applies the route drain before writing
-the `browser.mjs` that `run.py` launches. Use the staged `run.py` only after
-staging succeeds and the campaign's separate setup and qualification gates pass.
-The command stages source files only. It leaves the seed, historical evidence,
-and campaign results alone and does not start services or access a database.
-
-Run the database-free staging regression with
-`node --test tests/browser/stage-finance-compatibility.test.mjs`. The optional
-route-teardown regression (`node --test tests/browser/finance-compatibility-teardown.test.mjs`)
-uses the sibling frontend checkout's Playwright installation; set
-`FINANCE_COMPATIBILITY_TEST_SOURCE` to a seed `browser.mjs` to test that fixture
-instead of the in-file fixture.
-
-## Optional browser regressions
-
-Real browser tests are skipped unless explicitly opted in, so ordinary validation
-never requires Node, Chromium, or a frontend checkout.
-
-- `FINANCE_SUBMISSION_FRONTEND` is the absolute path to the delivered frontend
-  checkout and enables `tests/integration/test_finance_submission_browser.py`,
-  which runs `tests/browser/finance-submissions.mjs` against the backend. The test
-  skips unless `FINANCE_SUBMISSION_FRONTEND` is set and a guarded PostgreSQL test
-  target is available; an opted-in run also requires a built (`dist/index.html`),
-  clean frontend checkout whose `openapi/openapi.json` matches this repository,
-  plus Node and Playwright.
-- `FINANCE_T14_TEST_FRONTEND`, `FINANCE_T14_TEST_NODE`, and
-  `FINANCE_T14_TEST_PNPM` enable
-  `tests/integration/test_finance_advance_cash_browser.py` for the six
-  production-preview correction scenarios. The test compares the producer and
-  consumer `openapi/openapi.json` and sets `FINANCE_T14_TEST_BACKEND` itself to
-  its loopback Uvicorn server.
-- `FINANCE_COMPATIBILITY_TEST_SOURCE` optionally supplies a seed `browser.mjs`
-  for `tests/browser/finance-compatibility-teardown.test.mjs`.
-
 ## Snapshot digest
 
 Snapshot schema `core-console-agent-snapshot/v1` is SHA-256 over ordered,
